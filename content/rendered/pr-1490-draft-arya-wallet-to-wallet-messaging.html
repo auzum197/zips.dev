@@ -1,0 +1,799 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this
+document are to be interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only
+when, they appear in all capitals.</p>
+<p>The terms "Unified Address" and "Receiver" are to be interpreted as defined
+in ZIP 316. <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<dl><dt>Envelope</dt><dd>An encrypted message, padded to one of three sizes.</dd><dt>Mailbox</dt><dd>A queue of Envelopes held by a Mailbox Server under a Mailbox ID.</dd><dt>Conversation</dt><dd>The state two wallets share after a first Envelope: a secret from which
+they derive Envelope keys and Mailbox IDs.</dd><dt>Contact Mailbox, Pairwise Mailbox</dt><dd>The Mailbox derived from an Orchard Receiver, and one derived from a
+Conversation, a direction, and a week-long epoch.</dd><dt>Routing Binding</dt><dd>A specification of how wallets reach Mailbox Servers, and optionally each
+other, over one anonymity network.</dd></dl>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>This ZIP specifies an off-chain channel between Zcash wallets. A wallet that
+holds another wallet's Unified Address deposits an encrypted Envelope in a
+Mailbox, reaching the Mailbox Server over an anonymity network, and the
+recipient fetches it later. Neither wallet reveals its network identity to
+the other or to the server.</p>
+<p>Nothing is added to the Unified Address. The Mailbox ID and Mailbox Server
+are derived from the address's Orchard Receiver, the Envelope is encrypted to
+that Receiver using the Orchard key agreement, and fetching requires the
+incoming viewing key. Every first Envelope also starts a Conversation, whose
+mailboxes rotate each epoch, so that an ongoing exchange does not accumulate
+metadata under one identifier. Routing is separate from storage: mailboxes
+are reached over any supported anonymity network, and prompt replies can also
+go directly between the wallets. Payload types are defined for
+acknowledgements, text, ZIP 321 payment requests, and PCZTs.</p>
+<p>Anyone who holds the recipient's Orchard incoming viewing key can read and
+fetch its Envelopes, and a Mailbox Server sees the volume and timing of what
+each Mailbox ID receives. Appendix A sketches Routing Bindings for the Nym
+mixnet <sup><a href="#user-content-fn-nym" id="user-content-fnref-nym" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> and for Tor. <sup><a href="#user-content-fn-tor-rend" id="user-content-fnref-tor-rend" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup></p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>Several wallet protocols need a direct channel between wallets, and each
+wallet that wants one currently builds its own:</p>
+<ul>
+<li>Multisig and hardware-signer flows pass PCZTs <sup><a href="#user-content-fn-pczt" id="user-content-fnref-pczt" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> between parties.</li>
+<li>FROST signing (ZIP 312 <sup><a href="#user-content-fn-zip-0312" id="user-content-fnref-zip-0312" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>) needs a confidential, authenticated
+channel that ZIP 312 leaves out of scope. This ZIP supplies confidentiality
+and anonymity; a FROST payload would carry its own authentication.</li>
+<li>Payment requests (ZIP 321 <sup><a href="#user-content-fn-zip-0321" id="user-content-fnref-zip-0321" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>) have no wallet-to-wallet transport.</li>
+<li>Project Tachyon <sup><a href="#user-content-fn-tachyon" id="user-content-fnref-tachyon" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> <sup><a href="#user-content-fn-tachyon-post" id="user-content-fnref-tachyon-post" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> proposes removing in-band secret
+distribution from transactions, which makes an off-chain delivery channel a
+requirement.</li>
+</ul>
+<p>On-chain memos are the only standard channel today. Even without their size
+cap (ZIP 231 <sup><a href="#user-content-fn-zip-0231" id="user-content-fnref-zip-0231" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>) they cost fees, are stored forever, and need a
+block confirmation per round. ZIP 324 <sup><a href="#user-content-fn-zip-0324" id="user-content-fnref-zip-0324" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> covers the case where the
+sender has no address for the recipient; this ZIP covers the case where it
+does.</p>
+<p>Out-of-band delivery over a mixnet, with a mailbox for offline recipients,
+has been proposed before. <sup><a href="#user-content-fn-hornby-2020" id="user-content-fnref-hornby-2020" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> <sup><a href="#user-content-fn-zips-629" id="user-content-fnref-zips-629" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> The Nym × Zcash
+integration <sup><a href="#user-content-fn-nym-zcash" id="user-content-fnref-nym-zcash" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> routes chain-sync and transaction submission through
+the mixnet, not wallet-to-wallet messages.</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<p><strong>Incoming viewing key holders.</strong> Whoever holds an account's Orchard incoming
+viewing key can read and fetch every Envelope ever sent to its addresses, and
+by fetching can cause the server to delete them. It can also derive the
+secret of every Conversation started with those addresses, and so read,
+fetch, and send Envelopes in them, in both directions. There is no forward
+secrecy. Envelopes can reveal more than notes do: a PCZT shows a transaction
+before it is signed. The viewing keys of the wallet that starts a
+Conversation give no access to it.</p>
+<p>All diversified addresses of an account share one incoming viewing key, so
+using a different address does not help. Viewing keys of different accounts
+are unrelated: a user who shares an account's viewing key, for example with
+an auditor or a watch-only service, keeps messages from its holder only by
+receiving them at addresses of another account.</p>
+<p><strong>Mailbox Servers.</strong> A server never learns a network identity. It sees each
+Mailbox ID it holds and the number, size, and timing of the Envelopes
+deposited in and fetched from it. A Contact Mailbox lives as long as its
+address, and anyone who knows the address can compute its ID and server, so
+that server holds a long-lived traffic record for the address. Pairwise
+Mailbox IDs change every epoch and can be computed only by the two wallets
+and the responder's viewing key holders.</p>
+<p><strong>Linking addresses.</strong> Diversified addresses of one wallet have unrelated
+Contact Mailboxes. A server can still link them if the wallet fetches them
+together, which is why fetches use separate sessions and schedules.</p>
+<p><strong>No opt-in signal.</strong> Every address with an Orchard Receiver has a Contact
+Mailbox whether or not its wallet implements this ZIP, so a sender cannot
+tell whether its Envelope will be read.</p>
+<p><strong>The other wallet.</strong> Envelopes do not authenticate their sender. An answer
+shows the sender that the recipient was online. Both wallets can fetch from
+the Pairwise Mailboxes of both directions, so each can see when the other's
+fetches cause its Envelopes to be deleted, and a wallet in Conversations with
+two addresses can compare them.</p>
+<p><strong>Network observers.</strong> Privacy is bounded by the anonymity set of the Routing
+Binding. A wallet's entry point to the network sees its IP address but no
+Mailbox ID, server, or Zcash address.</p>
+<p><strong>Denial of service.</strong> Anyone can deposit under any Mailbox ID, at the
+expense of the server's storage and the recipient's bandwidth.</p>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>A sender holding only a recipient's Unified Address can deliver a message
+with no prior contact, while the recipient is offline.</li>
+<li>Unified Addresses and ZIP 316 are unchanged, and first contact needs no key
+material beyond the recipient's existing Orchard keys.</li>
+<li>A wallet can use many diversified addresses without a Mailbox Server, a
+network observer, or a sender being able to link them.</li>
+<li>No Mailbox Server or network observer learns the network identity of a
+sender or recipient, and neither wallet learns the other's.</li>
+<li>No party that sees a wallet's IP address is bound to that wallet's
+addresses or mailboxes.</li>
+<li>Two wallets can keep exchanging messages without a Mailbox Server
+accumulating metadata under a long-lived identifier.</li>
+<li>An Envelope reveals nothing about its content beyond its size.</li>
+<li>The protocol does not depend on any one network or token.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<ul>
+<li>Sender authentication, guaranteed delivery, forward secrecy, and group
+messaging.</li>
+<li>Backup and recovery. Contact Mailboxes can be recomputed from the wallet's
+addresses and viewing keys; Conversations cannot.</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<h2 id="notation"><a class="hanchor" href="#notation" aria-hidden="true" tabindex="-1">#</a>Notation</h2>
+<p><math><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow></math> and <math><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟧𝟣𝟤</mn></mrow></math>
+<sup><a href="#user-content-fn-protocol-blake2" id="user-content-fnref-protocol-blake2" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>, <math><mrow><mi>𝖣</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝖿</mi><mi>𝗒</mi><mi>𝖧</mi><mi>𝖺</mi><mi>𝗌</mi><msup><mi>𝗁</mi><mrow><mi>𝖮</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖽</mi></mrow></msup></mrow></math>
+<sup><a href="#user-content-fn-protocol-diversifyhash" id="user-content-fnref-protocol-diversifyhash" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup>, <math><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><msup><mi>𝗋</mi><mrow class="tml-sml-pad"><mi>𝖮</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖽</mi></mrow></msup></mrow></math> <sup><a href="#user-content-fn-protocol-orchardkeycomponents" id="user-content-fnref-protocol-orchardkeycomponents" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>, <math><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi></mrow></math> <sup><a href="#user-content-fn-protocol-sym" id="user-content-fnref-protocol-sym" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>,
+<math><msup><mrow><mi>𝖦</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗎</mi><mi>𝗉</mi><mi>𝖧</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi></mrow><mi>ℙ</mi></msup></math> <sup><a href="#user-content-fn-protocol-grouphash" id="user-content-fnref-protocol-grouphash" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>,
+<math><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>ℙ</mi></msub></math> and <math><msub><mi class="mathcal">𝒪</mi><mi>ℙ</mi></msub></math>
+<sup><a href="#user-content-fn-protocol-pallasandvesta" id="user-content-fnref-protocol-pallasandvesta" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup>, and <math><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow></math> and <math><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow></math>
+<sup><a href="#user-content-fn-protocol-endian" id="user-content-fnref-protocol-endian" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup> are as defined in the Zcash Protocol Specification.</p>
+<ul>
+<li><math><mrow><mrow><mi>𝖯</mi><mi>𝗈</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>Q</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>ℙ</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>Q</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li><math><mrow><mrow><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>p</mi><mo separator="true">,</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><msup><mi>𝗋</mi><mrow class="tml-sml-pad"><mi>𝖮</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖽</mi></mrow></msup></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>p</mi><mo separator="true">,</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li><math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>b</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math> is the one-byte string with value <math><mi>b</mi></math>.</li>
+</ul>
+<p>Integers are encoded little-endian. Times are in hours since the Unix epoch,
+rounded down.</p>
+<p>Throughout, <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><mrow><mi>𝗉</mi><msub><mi>𝗄</mi><mi>𝖽</mi></msub></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> is an Orchard Receiver with raw
+encoding <math><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗏</mi></mrow></math>, <sup><a href="#user-content-fn-protocol-orchardaddrencoding" id="user-content-fnref-protocol-orchardaddrencoding" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup> incoming viewing key
+<math><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math>, and
+<math><mrow><msub><mi>𝗀</mi><mi>𝖽</mi></msub><mo>=</mo><mrow><mi>𝖣</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝖿</mi><mi>𝗒</mi><mi>𝖧</mi><mi>𝖺</mi><mi>𝗌</mi><msup><mi>𝗁</mi><mrow><mi>𝖮</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖽</mi></mrow></msup></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</p>
+<h2 id="envelopes"><a class="hanchor" href="#envelopes" aria-hidden="true" tabindex="-1">#</a>Envelopes</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>version</code></td><td><code>byte</code></td><td><math><mn>1</mn></math></td></tr><tr><td><code>ephemeralKey</code></td><td><code>byte[32]</code></td><td><math><mrow><mrow><mi>𝖯</mi><mi>𝗈</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></td></tr><tr><td><code>ciphertext</code></td><td><code>byte[N + 16]</code></td><td><math><mi>N</mi></math> is 2048, 32768, or 262144</td></tr></tbody></table>
+<p>The plaintext is:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>seed</code></td><td><code>byte[32]</code></td><td>Uniformly random</td></tr><tr><td><code>payload_type</code></td><td><code>u16</code></td><td>See <a href="#payloads">Payloads</a></td></tr><tr><td><code>flags</code></td><td><code>byte</code></td><td>Bit 0: <code>ack_requested</code></td></tr><tr><td><code>expiry_time</code></td><td><code>u32</code></td><td>Time from which the Envelope is dropped</td></tr><tr><td><code>fast_len</code></td><td><code>byte</code></td><td>Length of <code>fast_reply</code></td></tr><tr><td><code>fast_reply</code></td><td><code>byte[fast_len]</code></td><td>See <a href="#fast-mode">Fast mode</a>; may be empty</td></tr><tr><td><code>payload_len</code></td><td><code>u32</code></td><td>Length of <code>payload</code></td></tr><tr><td><code>payload</code></td><td><code>byte[payload_len]</code></td><td></td></tr><tr><td>padding</td><td><code>byte[]</code></td><td>Zero bytes up to the smallest <math><mi>N</mi></math> that fits</td></tr></tbody></table>
+<p>Every Envelope belongs to a Conversation with secret <math><mi>κ</mi></math>, and is sent by
+its <em>initiator</em> (<math><mrow><mi>δ</mi><mo>=</mo><mn>0</mn></mrow></math>) or its <em>responder</em> (<math><mrow><mi>δ</mi><mo>=</mo><mn>1</mn></mrow></math>).
+<math><msub><mi>𝗀</mi><mi>𝖽</mi></msub></math>, <math><mrow><mi>𝗉</mi><msub><mi>𝗄</mi><mi>𝖽</mi></msub></mrow></math>, and <math><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math> below are those of the
+responder's Receiver. With</p>
+<p><math><mrow><mspace width="2em"></mspace><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo>=</mo><mrow><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝙴𝚜𝚔___"</mtext><mo separator="true">,</mo><mrow><mi>𝚜</mi><mi>𝚎</mi><mi>𝚎</mi><mi>𝚍</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mspace width="1em"></mspace><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><msub><mi>𝗀</mi><mi>𝖽</mi></msub></mrow></math></p>
+<p><math><mrow><mspace width="2em"></mspace><mi>𝖪</mi><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝙿𝚊𝚒𝚛𝙺_"</mtext><mo separator="true">,</mo><mi>κ</mi><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>δ</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>the ciphertext is <math><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><msub><mi>𝗍</mi><mi>𝖪</mi></msub></mrow></math> of the plaintext.</p>
+<p>A <em>first Envelope</em> starts a Conversation. Its sender is the initiator, and</p>
+<p><math><mrow><mspace width="2em"></mspace><mi>κ</mi><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝙿𝚊𝚒𝚛𝚂_"</mtext><mo separator="true">,</mo><mrow><mi>𝖯</mi><mi>𝗈</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mrow><mi>𝗉</mi><msub><mi>𝗄</mi><mi>𝖽</mi></msub></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>which the responder computes from
+<math><mrow><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mrow><mi>𝗉</mi><msub><mi>𝗄</mi><mi>𝖽</mi></msub></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow></mrow></math>, as in Orchard
+note decryption.</p>
+<p>The recipient processes an Envelope only as a first Envelope to the Receiver
+whose Contact Mailbox it was fetched from, or in the Conversation and
+direction of the Pairwise Mailbox it was fetched from or of the <code>fast_reply</code>
+address it arrived at. It MUST drop the Envelope, with no behaviour that
+depends on which check failed, if:</p>
+<ul>
+<li><code>version</code> or the length is unknown;</li>
+<li>decryption fails, the plaintext does not parse, or the padding is not zero;</li>
+<li><math><mrow><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo>≠</mo><mrow><mi>𝖯</mi><mi>𝗈</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><msub><mi>𝗀</mi><mi>𝖽</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>;</li>
+<li><code>expiry_time</code> has been reached; or</li>
+<li>it has already processed an Envelope with this <code>ephemeralKey</code>.</li>
+</ul>
+<p>It ignores the payload of an unknown <code>payload_type</code> and unknown bits of
+<code>flags</code>, which senders set to zero.</p>
+<h2 id="payloads"><a class="hanchor" href="#payloads" aria-hidden="true" tabindex="-1">#</a>Payloads</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th><code>payload_type</code></th><th>Name</th><th><code>payload</code></th></tr></thead><tbody><tr><td><math><mn>1</mn></math></td><td>Ack</td><td><code>ephemeralKey</code> of the acknowledged Envelope</td></tr><tr><td><math><mn>2</mn></math></td><td>Text</td><td>UTF-8 text for display to the user</td></tr><tr><td><math><mn>3</mn></math></td><td>Payment request</td><td>UTF-8 ZIP 321 URI <sup><a href="#user-content-fn-zip-0321" id="user-content-fnref-zip-0321-2" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup></td></tr><tr><td><math><mn>4</mn></math></td><td>PCZT</td><td>Serialized PCZT <sup><a href="#user-content-fn-pczt" id="user-content-fnref-pczt-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>; format reference TBD</td></tr></tbody></table>
+<p>An Ack MUST NOT set <code>ack_requested</code>. Payloads MUST NOT carry spend authority,
+such as spending keys or ZIP 324 URIs. <sup><a href="#user-content-fn-zip-0324" id="user-content-fnref-zip-0324-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup></p>
+<h2 id="mailboxes"><a class="hanchor" href="#mailboxes" aria-hidden="true" tabindex="-1">#</a>Mailboxes</h2>
+<p>A Mailbox ID is <math><mrow><mrow><mi>𝖯</mi><mi>𝗈</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>G</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖯</mi><mi>𝗈</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>P</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, where
+<math><mrow><mi>P</mi><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>a</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mi>G</mi></mrow></math> for a scalar <math><mi>a</mi></math> that authorizes fetching. A derivation below
+that yields <math><msub><mi class="mathcal">𝒪</mi><mi>ℙ</mi></msub></math> for <math><mi>G</mi></math> or <math><mi>P</mi></math> defines no mailbox.</p>
+<p>The <strong>Contact Mailbox</strong> of a Receiver has</p>
+<p><math><mrow><mspace width="2em"></mspace><mi>r</mi><mo>=</mo><mrow><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝙼𝚋𝚡𝙾𝚛𝚌"</mtext><mo separator="true">,</mo><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗏</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mspace width="1em"></mspace><mi>G</mi><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>r</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><msub><mi>𝗀</mi><mi>𝖽</mi></msub><mo separator="true">,</mo><mspace width="1em"></mspace><mi>P</mi><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>r</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mrow><mi>𝗉</mi><msub><mi>𝗄</mi><mi>𝖽</mi></msub></mrow></mrow></math></p>
+<p>so <math><mrow><mi>a</mi><mo>=</mo><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></mrow></math>.</p>
+<p>The <strong>Pairwise Mailbox</strong> of a Conversation for direction <math><mi>δ</mi></math> and epoch
+<math><mi>e</mi></math> has, with <math><mrow><mi>m</mi><mo>=</mo><mi>κ</mi><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>δ</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>32</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>e</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>,</p>
+<p><math><mrow><mspace width="2em"></mspace><mi>G</mi><mo>=</mo><msup><mrow><mi>𝖦</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗎</mi><mi>𝗉</mi><mi>𝖧</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi></mrow><mi>ℙ</mi></msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚣.𝚌𝚊𝚜𝚑:𝚆𝚊𝚕𝚕𝚎𝚝𝙼𝚜𝚐-𝚙𝚊𝚒𝚛"</mtext><mo separator="true">,</mo><mi>m</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mspace width="1em"></mspace><mi>a</mi><mo>=</mo><mrow><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝙿𝚊𝚒𝚛𝚇_"</mtext><mo separator="true">,</mo><mi>m</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mspace width="1em"></mspace><mi>P</mi><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>a</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mspace width="0.1667em"></mspace><mi>G</mi></mrow></math></p>
+<p>The epoch at time <math><mi>t</mi></math> is <math><mrow><mrow><mi>𝖿</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>t</mi><mi>/</mi><mn>168</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</p>
+<p>A Server List entry is a 32-byte <code>server_id</code> and, for each network the server
+is on, an address in the format of that network's Routing Binding. The
+Mailbox Server of a Mailbox ID <math><mrow><mi>𝗂</mi><mi>𝖽</mi></mrow></math> is the entry with the smallest
+<math><mrow><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝚂𝚛𝚟𝚂𝚎𝚕"</mtext><mo separator="true">,</mo><mrow><mi>𝚜</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚟</mi><mi>𝚎</mi><mi>𝚛</mi><mi>_</mi><mi>𝚒</mi><mi>𝚍</mi></mrow><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗂</mi><mi>𝖽</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>,
+compared as a byte string.</p>
+<h3 id="server-list"><a class="hanchor" href="#server-list" aria-hidden="true" tabindex="-1">#</a>Server List</h3>
+<p>A Server List is a body and a set of signatures. The body is:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>magic</td><td><code>byte[5]</code></td><td><code>"ZWSL"</code> followed by <math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math></td></tr><tr><td><code>version</code></td><td><code>u64</code></td><td>Increases with every list published</td></tr><tr><td><code>issued_at</code></td><td><code>u32</code></td><td>Time of issue</td></tr><tr><td><code>expires_at</code></td><td><code>u32</code></td><td>Time from which the list is not accepted</td></tr><tr><td><code>network</code></td><td><code>byte</code></td><td><math><mn>0</mn></math> for Mainnet, <math><mn>1</mn></math> for Testnet</td></tr><tr><td><code>n</code></td><td><code>u16</code></td><td>Number of entries, <math><mn>1</mn></math> to <math><mn>1024</mn></math></td></tr><tr><td>entries</td><td><code>byte[]</code></td><td><math><mi>n</mi></math> entries, in increasing order of <code>server_id</code></td></tr></tbody></table>
+<p>and each entry is:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>server_id</code></td><td><code>byte[32]</code></td><td>See below</td></tr><tr><td><code>operator_pubkey</code></td><td><code>byte[32]</code></td><td>Ed25519 <sup><a href="#user-content-fn-rfc8032" id="user-content-fnref-rfc8032" data-footnote-ref="" aria-describedby="footnote-label">23</a></sup> public key of the operator</td></tr><tr><td><code>registration_height</code></td><td><code>u32</code></td><td>See below</td></tr><tr><td><code>n_addresses</code></td><td><code>byte</code></td><td><math><mn>1</mn></math> to <math><mn>8</mn></math></td></tr><tr><td>addresses</td><td><code>byte[]</code></td><td><math><mrow><mi>𝚗</mi><mi>_</mi><mi>𝚊</mi><mi>𝚍</mi><mi>𝚍</mi><mi>𝚛</mi><mi>𝚎</mi><mi>𝚜</mi><mi>𝚜</mi><mi>𝚎</mi><mi>𝚜</mi></mrow></math> addresses, see below</td></tr><tr><td><code>size_classes</code></td><td><code>byte</code></td><td>Bit <math><mi>i</mi></math>: accepts Envelopes with the <math><mi>i</mi></math>-th value of <math><mi>N</mi></math></td></tr><tr><td><code>retention_days</code></td><td><code>u16</code></td><td>At least <math><mn>7</mn></math></td></tr><tr><td><code>contact_len</code></td><td><code>byte</code></td><td></td></tr><tr><td><code>contact</code></td><td><code>byte[contact_len]</code></td><td>UTF-8, for display only</td></tr></tbody></table>
+<p>and each address is:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>network_id</code></td><td><code>byte</code></td><td>Identifies the Routing Binding</td></tr><tr><td><code>address_len</code></td><td><code>u16</code></td><td>Length of <code>address</code></td></tr><tr><td><code>address</code></td><td><code>byte[address_len]</code></td><td>As specified by the Routing Binding</td></tr></tbody></table>
+<p>The addresses of an entry are in increasing order of <code>network_id</code>, and of
+<code>address</code> for equal <code>network_id</code>, with no duplicates. <code>size_classes</code> MUST be
+nonzero with no unknown bits set. A wallet MUST reject a body that violates
+any rule in this section, including order, ranges, unknown values other
+than <code>network_id</code>, or trailing bytes, so that every list has exactly one
+encoding. It ignores addresses with a <code>network_id</code> it does not implement.</p>
+<p><math><mrow><mspace width="2em"></mspace><mrow><mi>𝚜</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚟</mi><mi>𝚎</mi><mi>𝚛</mi><mi>_</mi><mi>𝚒</mi><mi>𝚍</mi></mrow><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝚂𝚛𝚟𝙸𝚍_"</mtext><mo separator="true">,</mo><mrow><mi>𝚘</mi><mi>𝚙</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚝</mi><mi>𝚘</mi><mi>𝚛</mi><mi>_</mi><mi>𝚙</mi><mi>𝚞</mi><mi>𝚋</mi><mi>𝚔</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mi>𝗁</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>where <math><mi>𝗁</mi></math> is the hash of the block at height
+<math><mrow><mrow><mi>𝚛</mi><mi>𝚎</mi><mi>𝚐</mi><mi>𝚒</mi><mi>𝚜</mi><mi>𝚝</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚝</mi><mi>𝚒</mi><mi>𝚘</mi><mi>𝚗</mi><mi>_</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚒</mi><mi>𝚐</mi><mi>𝚑</mi><mi>𝚝</mi></mrow><mo>+</mo><mn>1000</mn></mrow></math> on <code>network</code>, in its internal byte order
+(not the reversed display order). An operator registers by committing to
+<code>operator_pubkey</code> and <code>registration_height</code> before the block at
+<code>registration_height</code> exists. Maintainers MUST verify <code>server_id</code> before
+signing a list that contains it, and MUST NOT sign such a list until at
+least 1000 blocks have been mined on top of the block at
+<math><mrow><mrow><mi>𝚛</mi><mi>𝚎</mi><mi>𝚐</mi><mi>𝚒</mi><mi>𝚜</mi><mi>𝚝</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚝</mi><mi>𝚒</mi><mi>𝚘</mi><mi>𝚗</mi><mi>_</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚒</mi><mi>𝚐</mi><mi>𝚑</mi><mi>𝚝</mi></mrow><mo>+</mo><mn>1000</mn></mrow></math>, so that it can no longer be rolled
+back. Wallets with access to the chain MAY verify <code>server_id</code>.</p>
+<p>A maintainer signs the body <math><mi>b</mi></math> with Ed25519 over
+<math><mrow><mtext>"𝚉𝚌𝚊𝚜𝚑_𝚆𝙼𝚜𝚐𝚂𝚛𝚟𝙻𝚜𝚝"</mtext><mspace width="0.1667em"></mspace><mi>|</mi><mi>|</mi><mspace width="0.1667em"></mspace><mi>b</mi></mrow></math>. A wallet has a set of maintainer
+keys and a threshold <math><mi>t</mi></math>. It MUST accept a list only if:</p>
+<ul>
+<li>at least <math><mi>t</mi></math> distinct keys in its set have a valid signature on the body,
+verified as specified in RFC 8032 and additionally rejecting non-canonical
+encodings and small-order points;</li>
+<li><code>network</code> is its network, <code>issued_at</code> is at most one hour after its
+clock, and its clock is before <code>expires_at</code>; and</li>
+<li><code>version</code> is greater than that of the last list it accepted, or equal to
+it with an identical body.</li>
+</ul>
+<p>A wallet MUST keep using the last list it accepted when it cannot obtain an
+acceptable one, even after that list expires; it SHOULD then tell the user
+that the list in use has expired. It SHOULD obtain lists over the anonymity
+network only.</p>
+<p>When a wallet accepts a list with a greater <code>version</code>, it MUST deposit
+according to the new list. For 7 days after a list is replaced, the wallet
+MUST also fetch each mailbox from the server that list selects, if that
+server differs from the current one. This applies to every list replaced in
+the last 7 days, not only the most recent. A wallet keeps its <code>after</code> value
+per Mailbox ID and per server, and MUST NOT use the <code>after</code> value of one
+server in a Fetch to another, since <code>seq</code> is given per server. A server that
+is removed SHOULD keep answering Fetch for 7 days after the list that removes
+it.</p>
+<h2 id="conversations"><a class="hanchor" href="#conversations" aria-hidden="true" tabindex="-1">#</a>Conversations</h2>
+<p>A first Envelope is deposited in the Contact Mailbox of the Receiver it is
+encrypted to. In the Conversation it starts:</p>
+<ul>
+<li>An Envelope is deposited in the Pairwise Mailbox of its sender's direction
+and of the epoch in which it is deposited.</li>
+<li>The responder fetches the Pairwise Mailboxes for <math><mrow><mi>δ</mi><mo>=</mo><mn>0</mn></mrow></math> from the
+moment it first sends an Envelope.</li>
+<li>The initiator fetches the Pairwise Mailboxes for <math><mrow><mi>δ</mi><mo>=</mo><mn>1</mn></mrow></math> for as long
+as it wants an answer. It MUST NOT send another Envelope in the
+Conversation until it has received one; until then, anything further it
+sends is another first Envelope.</li>
+<li>A wallet fetches the mailbox of the current epoch, and that of an ended
+epoch until it has fetched it at least 24 hours after the epoch ended.</li>
+</ul>
+<p>Each Conversation costs the responder a fetch schedule, so a wallet SHOULD
+NOT answer a first Envelope, even with an Ack, without the user's approval.
+Either wallet MAY forget a Conversation at any time; the other is not told.</p>
+<h2 id="mailbox-servers"><a class="hanchor" href="#mailbox-servers" aria-hidden="true" tabindex="-1">#</a>Mailbox Servers</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Request</th><th>Fields</th><th>Response</th></tr></thead><tbody><tr><td>Deposit</td><td><math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math>, <code>mailbox_id</code>, an Envelope</td><td>None</td></tr><tr><td>Fetch</td><td><math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>2</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math>, <code>mailbox_id</code>, <code>after</code> (<code>u64</code>), <code>time</code> (<code>u32</code>), <code>sig</code> (<code>byte[64]</code>)</td><td>(<code>seq</code> (<code>u64</code>), <code>len</code> (<code>u32</code>), Envelope) triples</td></tr></tbody></table>
+<p>The server gives each deposited Envelope a nonzero <code>seq</code> greater than any it
+has ever given under that Mailbox ID. Fetch returns, in order, the Envelopes with
+<code>seq</code> greater than <code>after</code>, up to a size of the server's choosing, and allows
+the server to delete those with <code>seq</code> up to <code>after</code>. The server MAY also
+discard Envelopes after a retention period of its choosing.</p>
+<p><code>sig</code> is a RedPallas signature <sup><a href="#user-content-fn-protocol-reddsa" id="user-content-fnref-protocol-reddsa" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup> with generator <math><mi>G</mi></math> in place
+of the fixed one, signing key <math><mi>a</mi></math>, and validating key <math><mi>P</mi></math>, over <code>server_id</code>
+followed by the request without <code>sig</code>. The wallet SHOULD make the signature's
+random input <math><mi>T</mi></math> depend on <math><mi>a</mi></math> as well as on fresh randomness, since a
+repeated or predictable <math><mi>T</mi></math> reveals <math><mi>a</mi></math>.</p>
+<p>The server MUST drop a request, without responding, if it is malformed, including
+when either half of <code>mailbox_id</code> is not the encoding of a Pallas point other
+than <math><msub><mi class="mathcal">𝒪</mi><mi>ℙ</mi></msub></math>, or, for Fetch, if <code>time</code> is not within an hour of the server's clock or <code>sig</code>
+does not validate. It MUST NOT distinguish a mailbox it holds nothing for
+from an empty one.</p>
+<h2 id="routing"><a class="hanchor" href="#routing" aria-hidden="true" tabindex="-1">#</a>Routing</h2>
+<p>A Routing Binding carries requests to Mailbox Servers and responses back. It
+MUST:</p>
+<ul>
+<li>hide the wallet's network identity from the server and from everyone but
+the wallet's own entry point to the network;</li>
+<li>keep requests and responses confidential and authentic between the wallet
+and the server;</li>
+<li>provide <em>sessions</em> such that neither the server nor a network observer can
+tell whether two requests in different sessions come from one wallet.</li>
+</ul>
+<p>Its specification states the server address format, the framing of requests,
+responses, and Envelopes sent in fast mode, what a session is, and what each
+party can observe.</p>
+<p>A wallet MUST use a new session for each Deposit, and MUST NOT use one
+session for two Mailbox IDs. It MUST NOT bypass the anonymity network when it
+is unavailable.</p>
+<h3 id="fast-mode"><a class="hanchor" href="#fast-mode" aria-hidden="true" tabindex="-1">#</a>Fast mode</h3>
+<p>A Routing Binding MAY define addresses at which a wallet can receive
+Envelopes directly for a limited time without revealing its network identity
+to the sender. <code>fast_reply</code>, if not empty, is:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td><code>network_id</code></td><td><code>byte</code></td><td>Identifies the Routing Binding</td></tr><tr><td><code>valid_until</code></td><td><code>u32</code></td><td>Time from which the address is not used</td></tr><tr><td><code>address</code></td><td><code>byte[]</code></td><td>As specified by the Routing Binding</td></tr></tbody></table>
+<p>A wallet MUST create a new address for each <code>fast_reply</code> and use it for
+nothing else, so that neither its host nor the other wallet can tie it to a
+Zcash address or to another <code>fast_reply</code>.</p>
+<p>A wallet that answers an Envelope with a <code>fast_reply</code> MAY, before
+<code>valid_until</code> and as well as depositing its answer, send the same Envelope to
+<code>address</code> from a session used for nothing else.</p>
+<h2 id="wallet-behaviour"><a class="hanchor" href="#wallet-behaviour" aria-hidden="true" tabindex="-1">#</a>Wallet behaviour</h2>
+<ul>
+<li>Wallets SHOULD fetch each mailbox on its own randomized schedule,
+independent of user actions and of their other mailboxes, and SHOULD set
+<code>after</code> to the last <code>seq</code> they received, or to <math><mn>0</mn></math>.</li>
+<li>Wallets SHOULD delay Acks, and deposits that are not part of an interactive
+exchange, by a random amount, in particular relative to a related on-chain
+broadcast. They SHOULD send an Ack only when <code>ack_requested</code> is set.</li>
+<li>Wallets MUST NOT present a message as coming from a named party.</li>
+<li>Wallets SHOULD NOT fetch the Contact Mailboxes of an account whose incoming
+viewing key they have exported, and SHOULD give out addresses of another
+account for messaging instead. If they do fetch them, they SHOULD tell the
+user that the holder of the key can read and delete the account's messages
+and send messages in its Conversations.</li>
+</ul>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
+<p><strong>Why reuse the Orchard keys?</strong> Any address with an Orchard Receiver is
+already a public encryption key, so first contact needs nothing new. The cost
+is the power it gives incoming viewing key holders.</p>
+<p><strong>Why derive the mailbox instead of advertising it?</strong> Advertising it would
+need a ZIP 316 Metadata Item, lengthen addresses, and allow one mailbox to be
+put in two addresses, linking them. Derivation gives every diversified
+address its own mailbox. In exchange, senders cannot tell whether a recipient
+reads messages, wallets have to agree on a Server List, and fetching has to
+be authorized by a key the wallet already has.</p>
+<p><strong>Why derive <code>server_id</code>?</strong> Contact Mailbox IDs can be computed from public
+addresses. If operators chose their own <code>server_id</code>, one could pick it in
+about <math><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></math> attempts to be selected for an address it wants to observe or
+censor. Deriving it from a block hash that did not exist when the operator
+committed leaves only expensive options: registering many keys in public, or
+a miner grinding block hashes. The 1000-block delay equals the maximum
+rollback depth of current node implementations, so the operator's commitment
+is final before the hash exists, and maintainers wait until the hash itself
+is final before signing.</p>
+<p><strong>Why a fixed binary encoding for the Server List?</strong> Each list has one
+encoding, so signatures are checked over the received bytes and no
+canonicalization is needed.</p>
+<p><strong>Why independent maintainer signatures with a threshold?</strong> No single
+maintainer can change the list, absent maintainers do not block it, signers
+are visible, and no interactive protocol is needed.</p>
+<p><strong>Why an overlap window?</strong> Server selection is rendezvous hashing, so a
+change moves only the mailboxes of the servers added or removed (about
+<math><mrow><mn>1</mn><mi>/</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>n</mi><mo>+</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> of them per added server). Fetching from every recent assignment
+for the minimum retention period catches Envelopes from senders that have
+not yet updated their list.</p>
+<p><strong>Why is a Mailbox ID a pair of points?</strong> It lets a server verify knowledge
+of <math><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math> without having been told anything by the recipient, and
+without the fetcher revealing its Receiver. Under the Decisional
+Diffie–Hellman assumption the pair cannot be linked to the Receiver or to
+the mailbox of another address with the same <math><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math>; neither can the
+signatures.</p>
+<p><strong>Why is <math><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow></math> checked?</strong> For the reason given in ZIP 212:
+<sup><a href="#user-content-fn-zip-0212" id="user-content-fnref-zip-0212" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup> an Envelope encrypted to one address also decrypts under any
+other address with the same <math><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math>, so without the check a sender
+could deposit an Envelope made for one address in the mailbox of another and
+learn from a reaction that they belong to one wallet. The check also ties
+<math><mi>κ</mi></math> to a single Receiver.</p>
+<p><strong>Why Conversations?</strong> A Contact Mailbox gives its server a record of
+everything sent to an address. Pairwise Mailboxes move an ongoing exchange to
+identifiers that change weekly, and they give the recipient a way to answer
+without the sender disclosing an address. Shorter epochs would leak less but
+cost a returning wallet one fetch per missed epoch and Conversation.</p>
+<p><strong>Why is there no Delete request?</strong> Deleting on the next fetch puts a random
+delay between reading an Envelope and its disappearance, which the sender in
+a Conversation can observe.</p>
+<p><strong>Why separate routing from mailboxes?</strong> A party that stores messages for a
+wallet's address and also sees the wallet's IP address, as a Nym gateway
+named in an address would, can link the two. Here the server that stores
+Envelopes never sees an IP address, and the entry point that sees one never
+learns a Mailbox ID. It also means wallets on different networks can exchange
+messages, and the protocol outlives any one network.</p>
+<p><strong>Why fixed sizes?</strong> Exact lengths would leak payload types.</p>
+<p><strong>Why no ZIP 324 payload?</strong> A sender on this channel already holds the
+recipient's address and can pay it, and a ZIP 324 URI carries spend authority
+that every incoming viewing key holder could use.</p>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
+<p>None yet.</p>
+<h1 id="open-issues"><a class="hanchor" href="#open-issues" aria-hidden="true" tabindex="-1">#</a>Open issues</h1>
+<ul>
+<li>The Server List: who the maintainers are, how wallets obtain their keys
+and the list, and whether one network is mandatory to implement.</li>
+<li>Deriving <code>server_id</code> stops an operator from grinding one identity, not from
+registering many. With <math><mi>n</mi></math> servers, an operator with about <math><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></math> admitted
+identities expects one of them to be selected for a chosen Contact Mailbox;
+with few servers that is a handful of registrations. Rate limiting of
+registrations by maintainers is the only defense specified. Options include
+a registration bond per identity; one server per operator, verified by
+maintainers; or selection salted per epoch for Contact Mailboxes, at the
+cost that every Contact Mailbox assignment moves every epoch.</li>
+<li>Who runs Mailbox Servers and what pays for them; quotas, retention, and
+whether Deposit should carry a payment or proof of work.</li>
+<li>Whether an opt-in signal is needed after all.</li>
+<li>Whether Conversations should add an ephemeral key exchange in their first
+two Envelopes. That would give forward secrecy and shut out a viewing key
+holder who only reads, though not one who answers a first Envelope before
+the wallet does. First Envelopes cannot be protected without publishing a
+separate messaging key, for which an address has no place.</li>
+<li>Whether Fetch needs a way to skip large Envelopes.</li>
+<li>Sapling-only recipients.</li>
+<li>Payload types for FROST round messages, with their authentication, and for
+off-chain note delivery.</li>
+</ul>
+<h1 id="appendix-a-routing-bindings-non-normative"><a class="hanchor" href="#appendix-a-routing-bindings-non-normative" aria-hidden="true" tabindex="-1">#</a>Appendix A: Routing Bindings (non-normative)</h1>
+<p>These sketches exist so that the protocol can be evaluated against real
+networks. Items marked TBD have to be resolved before either is normative.</p>
+<h2 id="nym-mixnet"><a class="hanchor" href="#nym-mixnet" aria-hidden="true" tabindex="-1">#</a>Nym mixnet</h2>
+<p><code>network_id</code> <math><mn>1</mn></math>.</p>
+<ul>
+<li><strong>Server address.</strong> The 96-byte Nym client address <sup><a href="#user-content-fn-nym-addressing" id="user-content-fnref-nym-addressing" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup> of a
+client run by the server.</li>
+<li><strong>Sessions.</strong> A Nym client with fresh keys. Each has to register with an
+entry gateway and hold bandwidth credentials; the cost and latency per
+request, and who pays, are TBD.</li>
+<li><strong>Framing.</strong> A request is one Nym message. Fetch attaches reply SURBs
+<sup><a href="#user-content-fn-nym-surbs" id="user-content-fnref-nym-surbs" data-footnote-ref="" aria-describedby="footnote-label">27</a></sup> for the response; how many, and how the server asks for more,
+is TBD.</li>
+<li><strong>Fast mode.</strong> <code>address</code> is the 96-byte address of a client created for
+the purpose, with an independently chosen gateway; an Envelope is one Nym
+message. Its gateway holds messages while the client is offline, for
+24 hours by default, <sup><a href="#user-content-fn-nym-gateway-retention" id="user-content-fnref-nym-gateway-retention" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup> which bounds <code>valid_until</code>.</li>
+<li><strong>Observability.</strong> A wallet's entry gateway sees its IP address and traffic
+volume but not the destination. Mixing delays and
+cover traffic hinder a global passive adversary. Larger Envelopes take more
+packets.</li>
+</ul>
+<h2 id="tor"><a class="hanchor" href="#tor" aria-hidden="true" tabindex="-1">#</a>Tor</h2>
+<p><code>network_id</code> <math><mn>2</mn></math>.</p>
+<ul>
+<li><strong>Server address.</strong> The 32-byte public key of a version 3 onion service.
+<sup><a href="#user-content-fn-tor-rend" id="user-content-fnref-tor-rend-2" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> The port is TBD.</li>
+<li><strong>Sessions.</strong> A connection over a circuit shared with no other session.</li>
+<li><strong>Framing.</strong> One request per connection, with request and response each
+preceded by a <code>u32</code> length (TBD).</li>
+<li><strong>Observability.</strong> A wallet's guard sees its IP address and traffic timing.
+Tor adds no delays or cover traffic, so a global passive adversary can
+correlate a wallet's traffic with requests arriving at a server.</li>
+</ul>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0316">
+<p><a href="/zip/316/">ZIP 316: Unified Addresses and Unified Viewing Keys</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-nym">
+<p><a href="https://nym.com/docs">Nym documentation</a> <a href="#user-content-fnref-nym" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-tor-rend">
+<p><a href="https://spec.torproject.org/rend-spec/">Tor Rendezvous Specification - Version 3</a> <a href="#user-content-fnref-tor-rend" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-tor-rend-2" data-footnote-backref="" aria-label="Back to reference 4-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-pczt">
+<p><a href="https://github.com/zcash/librustzcash/tree/main/pczt">Partially Created Zcash Transactions (librustzcash <code>pczt</code> crate)</a> <a href="#user-content-fnref-pczt" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-pczt-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0312">
+<p><a href="/zip/312/">ZIP 312: FROST for Spend Authorization Multisignatures</a> <a href="#user-content-fnref-zip-0312" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0321">
+<p><a href="/zip/321/">ZIP 321: Payment Request URIs</a> <a href="#user-content-fnref-zip-0321" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0321-2" data-footnote-backref="" aria-label="Back to reference 7-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-tachyon">
+<p><a href="https://eprint.iacr.org/2025/2031">Sean Bowe and Ian Miers, "A Note on Notes: Towards Scalable Anonymous Payments via Evolving Nullifiers and Oblivious Synchronization", IACR ePrint 2025/2031</a> <a href="#user-content-fnref-tachyon" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-tachyon-post">
+<p><a href="https://forum.zcashcommunity.com/t/scaling-zcash-tachyon-ragu/50789">Sean Bowe, "Tachyon: Scaling Zcash with Oblivious Synchronization" (Zcash Community Forum thread)</a> <a href="#user-content-fnref-tachyon-post" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0231">
+<p><a href="/zip/231/">ZIP 231: Memo Bundles</a> <a href="#user-content-fnref-zip-0231" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0324">
+<p><a href="/zip/324/">ZIP 324: URI-Encapsulated Payments</a> <a href="#user-content-fnref-zip-0324" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0324-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-hornby-2020">
+<p><a href="https://defuse.ca/downloads/Fixing%20Privacy%20Problems%20in%20the%20Zcash%20Light%20Wallet%20Protocol.pdf">Taylor Hornby, "Fixing Privacy Problems in the Zcash Light Wallet Protocol" (2020)</a> <a href="#user-content-fnref-hornby-2020" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zips-629">
+<p><a href="https://github.com/zcash/zips/issues/629">zips#629: Scalability Design Explorations around changing Payment Flows</a> <a href="#user-content-fnref-zips-629" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-nym-zcash">
+<p><a href="https://zcash-sdk.nym.com/">Nym × Zcash Integration Guide</a> <a href="#user-content-fnref-nym-zcash" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-blake2">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#concreteblake2">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.4.1.2: BLAKE2 Hash Functions</a> <a href="#user-content-fnref-protocol-blake2" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-diversifyhash">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#concretediversifyhash">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.4.1.6: DiversifyHash^Sapling and DiversifyHash^Orchard Hash Functions</a> <a href="#user-content-fnref-protocol-diversifyhash" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-orchardkeycomponents">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#orchardkeycomponents">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 4.2.3: Orchard Key Components</a> <a href="#user-content-fnref-protocol-orchardkeycomponents" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-sym">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#concretesym">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.4.3: Symmetric Encryption</a> <a href="#user-content-fnref-protocol-sym" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-grouphash">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#concretegrouphashpallasandvesta">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.4.9.8: Group Hash into Pallas and Vesta</a> <a href="#user-content-fnref-protocol-grouphash" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-pallasandvesta">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#pallasandvesta">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.4.9.6: Pallas and Vesta</a> <a href="#user-content-fnref-protocol-pallasandvesta" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-endian">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#endian">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.1: Integers, Bit Sequences, and Endianness</a> <a href="#user-content-fnref-protocol-endian" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-orchardaddrencoding">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#orchardpaymentaddrencoding">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.6.4.2: Orchard Raw Payment Addresses</a> <a href="#user-content-fnref-protocol-orchardaddrencoding" data-footnote-backref="" aria-label="Back to reference 22" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-rfc8032">
+<p><a href="https://www.rfc-editor.org/rfc/rfc8032.html">RFC 8032: Edwards-Curve Digital Signature Algorithm (EdDSA)</a> <a href="#user-content-fnref-rfc8032" data-footnote-backref="" aria-label="Back to reference 23" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-reddsa">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#concretereddsa">Zcash Protocol Specification, Version 2026.8.0 [NU6.3]. Section 5.4.7: RedDSA, RedJubjub, and RedPallas</a> <a href="#user-content-fnref-protocol-reddsa" data-footnote-backref="" aria-label="Back to reference 24" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0212">
+<p><a href="/zip/212/">ZIP 212: Allow Recipient to Derive Ephemeral Secret from Note Plaintext</a> <a href="#user-content-fnref-zip-0212" data-footnote-backref="" aria-label="Back to reference 25" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-nym-addressing">
+<p><a href="https://nym.com/docs/network/reference/addressing">Nym documentation: Addressing System</a> <a href="#user-content-fnref-nym-addressing" data-footnote-backref="" aria-label="Back to reference 26" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-nym-surbs">
+<p><a href="https://nym.com/docs/network/mixnet-mode/anonymous-replies">Nym documentation: Anonymous Replies (SURBs)</a> <a href="#user-content-fnref-nym-surbs" data-footnote-backref="" aria-label="Back to reference 27" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-nym-gateway-retention">
+<p><a href="https://github.com/nymtech/nym/blob/develop/nym-node/src/config/gateway_tasks.rs"><code>nym-node</code> source: <code>StaleMessageDebug::DEFAULT_STALE_MESSAGES_MAX_AGE</code> in <code>config/gateway_tasks.rs</code></a> <a href="#user-content-fnref-nym-gateway-retention" data-footnote-backref="" aria-label="Back to reference 28" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
