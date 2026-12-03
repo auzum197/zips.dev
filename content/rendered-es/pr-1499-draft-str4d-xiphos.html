@@ -1,0 +1,203 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminología</h1>
+<p>The key words "MUST", "MUST NOT", and "MAY" in this document are to be
+interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only when, they
+appear in all capitals.</p>
+<p>Un diversificador es una cadena de bytes de longitud fija seleccionada por una aplicación para identificar una clave pública derivada de una clave secreta. Los diversificadores pueden ser públicos y/o predecibles.</p>
+<p>Las siguientes definiciones y convenciones se importan de Kopis <sup><a href="#user-content-fn-kopis" id="user-content-fnref-kopis" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>:</p>
+<ul>
+<li>The pseudocode syntax, including <code>u8</code>, array types and literals, tuples,
+half-open slices, <code>||</code>, and <code>as</code> conversions;</li>
+<li><code>R10</code>, <code>VecR10</code>, <code>VecR13</code>, la aritmética de polinomios y matrices, los desplazamientos de coeficientes (<code>&#x3C;&#x3C;</code>) y <code>transpose</code>;</li>
+<li><code>TurboSHAKE256</code>;</li>
+<li><code>GenSecret</code>, <code>GenMat</code>, <code>CompressToR10</code>, <code>DecodeMsg</code> y <code>PkeEncrypt</code>;</li>
+<li><code>serialize_vec</code>, <code>serialize_elem</code>, <code>deserialize_vec</code> y <code>deserialize_elem</code>;</li>
+<li><code>DOMSEP_KGEXPAND</code>, <code>DOMSEP_PKHASH</code> y <code>DOMSEP_FO</code>.</li>
+</ul>
+<p>La notación adicional de pseudocódigo <code>Fn</code> denota un tipo de cierre; <code>Result</code>, <code>Ok</code> y <code>Err</code> denotan éxito o fallo, y <code>is_ok()</code> verifica el éxito. <code>constant_time_equal</code> compara cadenas de bytes sin temporización dependiente de los datos, y el booleano <code>&#x26;</code> evalúa ambos operandos sin cortocircuito.</p>
+<p>También definimos la siguiente propiedad de seguridad:</p>
+<ul>
+<li>Inenlazabilidad: dados dos pares (diversificador, clave pública) seleccionados al azar y derivados de claves secretas distintas, y un tercer par (diversificador, clave pública) que podría derivarse de cualquiera de esas claves secretas, de modo que los tres diversificadores sean distintos, no es posible determinar a partir de qué clave secreta se derivó la tercera clave pública.</li>
+</ul>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Resumen</h1>
+<p>Xiphos añade diversificación de claves públicas a Kopis <sup><a href="#user-content-fn-kopis" id="user-content-fnref-kopis-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. Una sola clave secreta puede producir múltiples claves públicas diversificadas, indexadas por una cadena de diversificación <code>d</code>. Esto permite a un usuario entregar múltiples claves públicas aparentemente independientes, a la vez que puede descapsular eficientemente los textos cifrados KEM recibidos sin necesidad de mantener una lista de las claves públicas emitidas.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivación</h1>
+<p>La diversificación de claves públicas es la capacidad de derivar múltiples claves públicas a partir de la misma clave secreta, de modo que un texto cifrado cifrado con cualquiera de las claves públicas pueda ser descifrado con una sola clave secreta. No es necesaria para la mayoría de los protocolos criptográficos y, por lo tanto, falta en los estándares y en las bibliotecas. Sin embargo, es relativamente trivial de construir para curvas elípticas mediante hash de grupo (también conocido como hash-to-curve). Cualquier generador seleccionado de forma determinista y conocido por ambas partes puede usarse para el acuerdo de claves ECDH estándar; si la entrada al hash de grupo se diversifica con algún identificador, se obtienen múltiples generadores independientes, lo que permite usar la misma clave secreta mientras se gana inenlazabilidad frente a adversarios clásicos.</p>
+<p>La misma propiedad parece imposible de obtener con las primitivas poscuánticas ya estandarizadas. A pesar de diversos esfuerzos durante la última década, como la competencia de Estandarización de Criptografía Poscuántica del NIST, no se han encontrado mecanismos poscuánticos eficientes de acuerdo de claves (con las buenas propiedades algebraicas de las que depende ECDH). En su lugar, la industria ha estandarizado varios KEM poscuánticos.</p>
+<p>A primera vista, la interfaz del KEM debería ser compatible con la diversificación. Sin embargo, los KEM poscuánticos estandarizados más eficientes usan rechazo implícito, lo que significa que la clave pública se re-deriva a partir de la clave secreta y luego el secreto descifrado se re-cifra para verificar el texto cifrado. Para la diversificación de claves públicas, no sabemos a qué clave pública se cifró un texto cifrado dado; solo podemos averiguarlo transmitiendo el diversificador del emisor al receptor junto con el texto cifrado del KEM. Hacerlo públicamente expone parte de la dirección del receptor, lo que afecta gravemente la privacidad; por lo tanto, debe cifrarse como parte del protocolo exterior.</p>
+<p>El principal candidato estandarizado es ML-KEM, un mecanismo de encapsulación de claves basado en retículos. Un protocolo similar, Saber, se consideró cercano en seguridad a ML-KEM y recibió un escrutinio similar durante la competencia, pero en última instancia no fue seleccionado para la estandarización del NIST. Un derivado de este, Kopis, ha sido especificado en C2SP.</p>
+<p>La descapsulación de Kopis reconstruye una clave pública a partir de la clave secreta y vincula la clave encapsulada a su hash. Si la clave pública depende de un diversificador desconocido para el receptor hasta que descifra un mensaje que lo contiene, ese procedimiento no puede validar directamente el texto cifrado. Registrar cada clave pública emitida también anularía el escaneo con una sola clave secreta.</p>
+<p>Xiphos admite dicho escaneo conservando la estructura de cifrado y re-cifrado del PKE subyacente de Kopis.</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Implicaciones de privacidad</h1>
+<p>Una aplicación puede escanear textos cifrados en busca de múltiples claves públicas diversificadas sin conservar una lista de direcciones. Se suministra una clave compartida provisional al cómputo de descifrado circundante, pero su texto plano y su éxito o fracaso no deben volverse visibles externamente antes de la validación final. La seguridad de esta composición, incluido el comportamiento bajo texto cifrado elegido, no ha sido establecida; las aplicaciones no deben inferir una afirmación de privacidad poscuántica a partir de este borrador por sí solo.</p>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requisitos</h1>
+<ul>
+<li>Una clave secreta admite múltiples claves públicas seleccionadas por diversificadores.</li>
+<li>Un receptor puede detectar y descifrar encapsulaciones dirigidas a esas claves públicas sin conocer el diversificador de antemano ni retener una lista de diversificadores emitidos o de claves públicas emitidas.</li>
+<li>Las claves públicas diversificadas son inenlazables por un adversario clásico o cuántico.</li>
+<li>El conocimiento del diversificador y de la clave pública de un receptor no permite a un adversario clásico o cuántico recuperar una clave encapsulada ni reconocer textos cifrados KEM dirigidos a ese receptor.</li>
+<li>El procesamiento de textos cifrados adversariales no libera resultados de aplicación no autenticados ni expone resultados intermedios del descifrado.</li>
+<li>El descifrado de prueba admite lotes de textos cifrados y múltiples claves secretas de receptores sin cambiar las garantías de aceptación o de privacidad de las pruebas individuales.</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Especificación</h1>
+<h2 id="constants"><a class="hanchor" href="#constants" aria-hidden="true" tabindex="-1">#</a>Constantes</h2>
+<p>Defina las constantes adicionales de separación de dominio:</p>
+<pre><code>DOMSEP_DIVERSIFY = 0x51
+DOMSEP_CTHASH = 0x52
+DOMSEP_SHAREDSECRET = 0x53
+DOMSEP_FALLBACK = 0x54
+</code></pre>
+<p>Estas separan, respectivamente, la derivación diversificada de la semilla de matriz, el hash del texto cifrado, la derivación del secreto compartido provisional y la derivación de respaldo de la semilla de matriz, de los separadores de dominio de Kopis.</p>
+<h2 id="parameters"><a class="hanchor" href="#parameters" aria-hidden="true" tabindex="-1">#</a>Parámetros</h2>
+<p>Una instanciación de Xiphos selecciona un conjunto de parámetros de Kopis y un <code>DIVERSIFIER_SIZE</code> independiente y fijo, en bytes. Toda cadena de bytes de esa longitud es un diversificador permitido; Xiphos no le asigna ningún significado específico de aplicación. Los parámetros <code>ℓ</code>, <code>μ</code> y <code>t</code> y las constantes de tamaño <code>SK_SIZE</code>, <code>PK_SIZE</code> y <code>CT_SIZE</code> se importan del conjunto de parámetros de Kopis seleccionado.</p>
+<h2 id="key-generation"><a class="hanchor" href="#key-generation" aria-hidden="true" tabindex="-1">#</a>Generación de claves</h2>
+<pre><code>fn XiphosExpandSecretKey(sk: [u8; SK_SIZE]) -> (VecR13, [u8; 32], [u8; 32]):
+    let expanded    = TurboSHAKE256(sk || (ℓ as u8), 96, DOMSEP_KGEXPAND)
+    let mat_seed    = expanded[0..32]
+    let secret_seed = expanded[32..64]
+    let z           = expanded[64..96]
+    let s           = GenSecret(secret_seed)
+    return (s, z, mat_seed)
+
+fn XiphosDerivePublicKey(
+    s: VecR13,
+    mat_seed: [u8; 32],
+    d: [u8; DIVERSIFIER_SIZE]
+) -> ([u8; PK_SIZE], [u8; 32]):
+    let rho_d = TurboSHAKE256(mat_seed || d, 32, DOMSEP_DIVERSIFY)
+    let A_d   = GenMat(rho_d)
+    let b_d   = CompressToR10(transpose(A_d) * s)
+    let pk_d  = serialize_vec(10, b_d) || rho_d
+    let pkh_d = TurboSHAKE256(pk_d, 32, DOMSEP_PKHASH)
+    return (pk_d, pkh_d)
+
+fn XiphosSkToPk(sk: [u8; SK_SIZE], d: [u8; DIVERSIFIER_SIZE]) -> [u8; PK_SIZE]:
+    let (s, _, mat_seed) = XiphosExpandSecretKey(sk)
+    let (pk_d, _)       = XiphosDerivePublicKey(s, mat_seed, d)
+    return pk_d
+</code></pre>
+<p>A diferencia de Kopis, Xiphos deriva la semilla de la matriz pública a partir de <code>mat_seed</code> y <code>d</code> en lugar de usar <code>mat_seed</code> directamente. El vector secreto <code>s</code> es independiente de <code>d</code> y se comparte entre las claves públicas diversificadas.</p>
+<h2 id="encapsulation"><a class="hanchor" href="#encapsulation" aria-hidden="true" tabindex="-1">#</a>Encapsulación</h2>
+<pre><code>fn XiphosEncap(randomness: [u8; 32], pk_d: [u8; PK_SIZE]) -> ([u8; 32], [u8; CT_SIZE]):
+    let pkh_d  = TurboSHAKE256(pk_d, 32, DOMSEP_PKHASH)
+    let b      = TurboSHAKE256(randomness || pkh_d, 64, DOMSEP_FO)
+    let r      = b[32..64]
+    let ct     = PkeEncrypt(r, pk_d, randomness)
+    let cth    = TurboSHAKE256(ct, 32, DOMSEP_CTHASH)
+    let k      = TurboSHAKE256(randomness || cth, 32, DOMSEP_SHAREDSECRET)
+    return (k, ct)
+</code></pre>
+<p>El llamador DEBE (MUST) muestrear <code>randomness</code> de manera uniforme e independiente para cada encapsulación.</p>
+<p>La derivación de <code>b</code> y <code>r</code> no cambia respecto de Kopis. Los primeros 32 bytes de <code>b</code>, que Kopis usa como su secreto compartido, se descartan.</p>
+<h2 id="decapsulation"><a class="hanchor" href="#decapsulation" aria-hidden="true" tabindex="-1">#</a>Desencapsulación</h2>
+<p>A diferencia de Kopis, Xiphos debe recuperar el diversificador antes de poder reconstruir la clave pública para la validación por recifrado. Deriva una clave provisional ligada al texto cifrado y la pasa a un closure <code>decrypt</code>, que devuelve <code>Ok((d, value))</code> o <code>Err</code> sin un diversificador. Xiphos luego valida el texto cifrado y libera <code>value</code> solo si ambos pasos tienen éxito. Ante un fallo del closure, usa <code>z</code> para derivar las entradas de respaldo de la generación de claves, emulando el efecto del rechazo implícito de Kopis.</p>
+<p>Xiphos usa el cálculo de descifrado PKE de Kopis con la expansión de clave secreta de Xiphos:</p>
+<pre><code>fn XiphosPkeDecrypt(sk: [u8; SK_SIZE], ct: [u8; CT_SIZE]) -> [u8; 32]:
+    let (s, _, _) = XiphosExpandSecretKey(sk)
+    let b_prime   = deserialize_vec(10, ct[0..256*ℓ*10/8])
+    let cm        = deserialize_elem(t, ct[256*ℓ*10/8..])
+    let v         = transpose(b_prime) * (s as VecR10)
+    let cm10      = (cm as R10) &#x3C;&#x3C; (10 - t)
+    let m_prime   = DecodeMsg(v - cm10)
+    return serialize_elem(1, m_prime)
+</code></pre>
+<p>Sea <code>T</code> el tipo de retorno del llamador. <code>DecryptionError</code> y <code>DecapsulationError</code> denotan cada uno un único valor de fallo indiferenciado.</p>
+<pre><code>fn XiphosDecap&#x3C;T>(
+    sk: [u8; SK_SIZE],
+    ct: [u8; CT_SIZE],
+    decrypt: Fn([u8; 32]) -> Result&#x3C;([u8; DIVERSIFIER_SIZE], T), DecryptionError>
+) -> Result&#x3C;T, DecapsulationError>:
+    let (s, z, mat_seed) = XiphosExpandSecretKey(sk)
+
+    let randomness      = XiphosPkeDecrypt(sk, ct)
+    let cth             = TurboSHAKE256(ct, 32, DOMSEP_CTHASH)
+    let k               = TurboSHAKE256(randomness || cth, 32, DOMSEP_SHAREDSECRET)
+    let dummy_mat_seed  = TurboSHAKE256(z || cth, 32, DOMSEP_FALLBACK)
+    let inner           = decrypt(k)
+
+    let (selected_mat_seed, selected_d) = match inner:
+        Ok((d, _)) => (mat_seed, d)
+        Err        => (dummy_mat_seed, [0u8; DIVERSIFIER_SIZE])
+
+    let (pk_d, pkh_d) = XiphosDerivePublicKey(s, selected_mat_seed, selected_d)
+    let b             = TurboSHAKE256(randomness || pkh_d, 64, DOMSEP_FO)
+    let rprime        = b[32..64]
+    let cprime        = PkeEncrypt(rprime, pk_d, randomness)
+    let accept        = inner.is_ok() &#x26; constant_time_equal(ct, cprime)
+
+    if accept:
+        return Ok(inner.value)
+    else:
+        return Err(DecapsulationError)
+</code></pre>
+<p>Here <code>inner.value</code> denotes <code>value</code> from the successful closure result, not
+its diversifier. The closure MUST NOT expose provisional plaintext, mutate
+externally visible state, or otherwise reveal its result before final
+acceptance. Only upon a successful re-encryption check may <code>value</code> be exposed
+to the caller.</p>
+<p>El <code>match</code> y el <code>if</code> final especifican semántica de selección, no un permiso para ramificar en función de secretos. El descifrado PKE, la selección de las entradas de generación de claves, la reconstrucción de claves, el recifrado, la comparación y la selección del resultado DEBEN (MUST) ser de tiempo constante con respecto a las entradas secretas. La derivación de respaldo y la verificación de recifrado DEBEN (MUST) ejecutarse sin importar el éxito del closure, y ambos operandos de la conjunción final DEBEN (MUST) evaluarse. El closure DEBE (MUST) asimismo evitar tiempos dependientes de secretos. Una implementación <code>Result</code> de ramificación ordinaria por sí sola no satisface estos requisitos.</p>
+<p>El respaldo selecciona una semilla de matriz de 32 bytes en lugar de depender del tamaño del espacio de diversificación para evitar la clave pública real.</p>
+<p>El hash del texto cifrado <code>cth</code> PUEDE (MAY) almacenarse en caché entre intentos con distintas claves secretas, pero DEBE (MUST) calcularse a partir del texto cifrado exacto suministrado al descifrado PKE. La expansión de la clave secreta PUEDE (MAY) compartirse entre la función de desencapsulación y su llamada de descifrado PKE.</p>
+<div class="warning"></div>
+<p>No se ha establecido la seguridad de reutilizar el vector secreto entre matrices diversificadas, derivar el secreto compartido sin el hash de la clave pública y aplazar la verificación de recifrado. Xiphos no hereda la afirmación de seguridad IND-CCA de Kopis. La desencapsulación provisional antes de la validación del texto cifrado requiere un análisis de texto cifrado elegido (chosen-ciphertext).</p>
+<h2 id="batch-decapsulation"><a class="hanchor" href="#batch-decapsulation" aria-hidden="true" tabindex="-1">#</a>Desencapsulación por lotes</h2>
+<p><code>XiphosDecap</code> define el resultado de una operación compuesta. Las implementaciones PUEDEN (MAY) programar múltiples operaciones de este tipo en lotes, siempre que cada resultado sea equivalente a esa definición y se cumplan los mismos requisitos de confidencialidad y de tiempo constante. El procesamiento por lotes no cambia el formato de transmisión ni las funciones criptográficas.</p>
+<p>Hay tres límites de reutilización independientes:</p>
+<ul>
+<li>Para cada clave secreta, retener el <code>(s, z, mat_seed)</code> expandido entre textos cifrados.</li>
+<li>Para cada texto cifrado candidato, calcular <code>cth</code> y preparar una vez los componentes codificados del texto cifrado PKE, compartiendo ese trabajo entre claves secretas.</li>
+<li>Para cada par clave secreta/texto cifrado, calcular <code>randomness</code>, <code>k</code> y <code>dummy_mat_seed</code> una sola vez. Estos valores pueden servir a múltiples invocaciones de la clausura que involucren ese mismo par.</li>
+</ul>
+<p>Para acomodar un protocolo envolvente por lotes, una implementación PUEDE (MAY) representar una desencapsulación inconclusa mediante un estado interno opaco. La primera fase liga ese estado a la clave secreta y al texto cifrado candidatos exactos, y hace que <code>k</code> esté disponible únicamente para el cálculo de descifrado envolvente. La segunda fase toma ese estado y el resultado del closure correspondiente, selecciona las entradas de generación de claves reales o de respaldo, y realiza los pasos restantes de <code>XiphosDecap</code>. Se trata de una descomposición en fases de programación de la operación basada en closure, no de un KEM utilizable de forma independiente que devuelva secretos provisionales.</p>
+<p>Cada invocación del closure tiene su propia finalización y resultado combinado. Si varias invocaciones comparten un estado de primera fase, una finalización exitosa NO DEBE (MUST NOT) validar otra invocación. Las implementaciones DEBEN (MUST) impedir emparejar un resultado del closure con el estado de un intento distinto. Los estados intermedios y los valores provisionales NO DEBEN (MUST NOT) exponerse como resultados aceptados ni persistirse como secretos compartidos validados.</p>
+<p>Tanto las invocaciones del closure exitosas como las fallidas DEBEN (MUST) someterse a la validación final. La compactación por lotes, la programación, los accesos a memoria y el manejo de errores NO DEBEN (MUST NOT) revelar un éxito provisional ni qué verificación interna falló. En particular, recolectar únicamente los resultados exitosos del closure para el recifrado no es equivalente a la operación especificada. El procesamiento por lotes PUEDE (MAY) compartir cálculos idénticos o usar operaciones por lotes algebraicamente equivalentes, pero DEBE (MUST) preservar las condiciones de validación y aceptación de cada intento.</p>
+<h1 id="security-analysis"><a class="hanchor" href="#security-analysis" aria-hidden="true" tabindex="-1">#</a>Análisis de seguridad</h1>
+<p>Por determinar.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Justificación</h1>
+<h2 id="application-independent-instantiation"><a class="hanchor" href="#application-independent-instantiation" aria-hidden="true" tabindex="-1">#</a>Instanciación independiente de la aplicación</h2>
+<p>Mantener los identificadores de aplicación y las reglas de dirección fuera de Xiphos permite que la misma construcción opere sobre cadenas de diversificación arbitrarias. Una aplicación puede separar pools u otros contextos en su derivación de claves secretas sin añadir esos conceptos a las entradas de Xiphos.</p>
+<p>El conjunto de parámetros de Kopis y la longitud de la cadena de diversificación se seleccionan de forma independiente, de modo que el formato de dirección de una aplicación no determina el conjunto de parámetros del KEM. La definición genérica, por tanto, hereda los parámetros de Kopis en lugar de incrustar los tamaños de una instanciación de aplicación propuesta.</p>
+<h2 id="shared-secret-vector"><a class="hanchor" href="#shared-secret-vector" aria-hidden="true" tabindex="-1">#</a>Vector de secreto compartido</h2>
+<p>Mantener el vector de secreto independiente del diversificador permite al destinatario realizar el descifrado PKE con una clave secreta preparada. Diversificar el vector de secreto, en cambio, exigiría que el destinatario supiera qué vector usar antes del descifrado, o que probara vectores para una lista almacenada de diversificadores.</p>
+<p>Por ello se diversifica la semilla de la matriz pública. Esto preserva el cálculo PKE de Kopis, pero expone múltiples ecuaciones de clave pública que involucran el mismo vector de secreto. El análisis de seguridad debe cubrir esa distribución conjunta en lugar de tratar las claves públicas diversificadas como claves generadas de forma independiente.</p>
+<h2 id="diversified-matrix-seed-derivation"><a class="hanchor" href="#diversified-matrix-seed-derivation" aria-hidden="true" tabindex="-1">#</a>Derivación diversificada de semilla de matriz</h2>
+<p>Aplicar el hash a la semilla de la matriz junto con el diversificador produce una semilla diversificada del tamaño esperado por el generador de matrices de Kopis, que permanece sin cambios. Esto ubica la diversificación en la derivación de la semilla, en lugar de modificar la generación de matrices o asignar un significado específico de aplicación al diversificador.</p>
+<h2 id="retaining-kopis-encryption"><a class="hanchor" href="#retaining-kopis-encryption" aria-hidden="true" tabindex="-1">#</a>Retención del cifrado Kopis</h2>
+<p>La diversificación no exige cambiar las operaciones polinomiales, las codificaciones ni el cifrado PKE de Kopis, por lo que estos permanecen sin cambios. La aleatoriedad del cifrado también retiene la vinculación con la clave pública de Kopis: se toma de la segunda mitad de la expansión de 64 bytes bajo <code>DOMSEP_FO</code>. Solicitar solo 32 bytes seleccionaría la primera mitad de la salida del XOF, no la aleatoriedad del cifrado usada por Kopis.</p>
+<p>En consecuencia, Kopis y Xiphos producen textos cifrados idénticos para la misma clave pública y la misma aleatoriedad de encapsulación, aunque devuelven claves distintas. Un remitente puede usar la encapsulación de Kopis con una clave pública de Xiphos, de modo que el texto cifrado por sí solo no puede identificar la derivación de clave prevista. A la inversa, la desencapsulación ordinaria de Kopis basada en semilla reconstruye la clave pública no diversificada y no puede sustituir a la desencapsulación de Xiphos.</p>
+<h2 id="ciphertext-bound-key-derivation"><a class="hanchor" href="#ciphertext-bound-key-derivation" aria-hidden="true" tabindex="-1">#</a>Derivación de clave ligada al texto cifrado</h2>
+<p>Retener la derivación de la clave encapsulada de Kopis crearía un ciclo de dependencias: el destinatario necesita el hash de la clave pública para derivar la clave, pero necesita la clave para descifrar el mensaje que contiene el diversificador y reconstruir esa clave pública. Derivar en cambio la clave a partir de la aleatoriedad recuperada y del texto cifrado elimina esa dependencia. El cifrado PKE no usa la clave encapsulada, por lo que el remitente puede construir el texto cifrado antes de derivarla.</p>
+<p>Usar únicamente la aleatoriedad recuperada daría la misma clave a todo texto cifrado que se descifre a ese valor. Incluir el texto cifrado completo, mediante su hash, distingue esas claves conforme a los supuestos sobre el hash. Esto no reemplaza la verificación por recifrado ligada a la clave pública ni establece un compromiso con la clave pública.</p>
+<h2 id="separate-ciphertext-hashing"><a class="hanchor" href="#separate-ciphertext-hashing" aria-hidden="true" tabindex="-1">#</a>Hash del texto cifrado por separado</h2>
+<p>Aplicar el hash al texto cifrado por separado permite que todas las claves del destinatario probadas contra ese texto cifrado compartan el cálculo del hash. Aplicar el hash a la aleatoriedad recuperada concatenada directamente con el texto cifrado repetiría el hash del texto cifrado en cada intento.</p>
+<p>Para Xiphos-768, el enfoque directo aplica el hash a una entrada de 1,120 bytes por intento. El enfoque elegido aplica el hash una vez al texto cifrado de 1,088 bytes y luego a una entrada de 64 bytes por intento. A diferencia del hash de clave pública de Kopis, que puede almacenarse en caché durante la vida útil de una clave, este hash solo es reutilizable para el mismo texto cifrado. Un intento único incurre en una invocación de hash adicional; el beneficio esperado es para el escaneo con múltiples claves, y su magnitud queda por medirse.</p>
+<h2 id="domain-separation"><a class="hanchor" href="#domain-separation" aria-hidden="true" tabindex="-1">#</a>Separación de dominio</h2>
+<p>Usar el parámetro de separación de dominio de TurboSHAKE distingue las operaciones añadidas sin agregar etiquetas específicas de la aplicación a sus entradas. Sufijos separados distinguen la diversificación de la semilla de matriz, el hash del texto cifrado, la derivación de clave y la derivación de respaldo entre sí y de las operaciones de hash existentes de Kopis.</p>
+<p>Los cálculos heredados retienen los separadores de Kopis para que el hash de clave pública y la derivación de aleatoriedad de cifrado permanezcan sin cambios. Esto separa propósitos de hash, no formatos de transmisión: no impide que un remitente de Kopis encapsule a una clave pública de Xiphos.</p>
+<h2 id="closure-based-decapsulation"><a class="hanchor" href="#closure-based-decapsulation" aria-hidden="true" tabindex="-1">#</a>Desencapsulación basada en clausura</h2>
+<p>En un KEM basado en FO con rechazo implícito, como Kopis, la desencapsulación devuelve una clave en lugar de una señal de validez del texto cifrado. En una composición con cifrado autenticado, el llamador sabe si el descifrado tuvo éxito cuando aplica esa clave al texto cifrado autenticado. De manera similar, una clave derivada de ECDH no indica por sí misma si descifrará un texto cifrado autenticado particular. El descifrado compuesto tiene un único punto de rechazo, y el texto plano no se libera antes de que la autenticación tenga éxito.</p>
+<p>La diversificación invierte el orden de las verificaciones pertinentes: el descifrado interno recupera el diversificador necesario para realizar la verificación por recifrado del KEM. Tomar ese descifrado como una clausura permite a Xiphos preservar un único punto de rechazo a pesar de los cálculos reordenados. La condición de aceptación final combina el resultado de la clausura con el resultado del recifrado, de modo que el texto plano se libera solo después de que ambas verificaciones tengan éxito. Una clausura fallida sigue siendo un fallo incluso si el recifrado con entradas de respaldo coincide por casualidad.</p>
+<p>El rechazo implícito o una interfaz de clausura por sí solos no garantizan una ejecución en tiempo constante. El tiempo y los efectos secundarios externamente visibles aún podrían revelar un resultado intermedio. Las restricciones de ejecución se aplican por tanto al descifrado envolvente así como a los cálculos del KEM.</p>
+<h2 id="fallback-matrix-seed"><a class="hanchor" href="#fallback-matrix-seed" aria-hidden="true" tabindex="-1">#</a>Semilla de matriz de respaldo</h2>
+<p>Un descifrado interno fallido no proporciona un diversificador. Devolver en ese punto omitiría la reconstrucción de la clave pública y el recifrado, dando a la ruta de fallo una estructura computacional diferente. Xiphos en cambio suministra entradas de respaldo y completa esos cálculos.</p>
+<p>Sustituir solo un diversificador haría que la separación del respaldo respecto de la clave real dependiera del espacio de diversificación. Una aplicación puede usar un diversificador corto; por ejemplo, un diversificador de 11 bytes proporciona solo un espacio de 88 bits. Derivar una semilla de matriz de 32 bytes a partir de <code>z</code> y del hash del texto cifrado evita esa dependencia. El diversificador cero entonces sirve solo como una entrada fija a la derivación normal de clave pública, no como una fuente de entropía de respaldo.</p>
+<p>Usar el valor de expansión secreta de Kopis <code>z</code> con el hash del texto cifrado da un respaldo secreto y específico del texto cifrado. Esto adapta el mecanismo de rechazo de Kopis al punto donde la diversificación deja las entradas de derivación de clave pública no disponibles: el sustituto es una semilla de matriz interna en lugar de una clave de rechazo devuelta.</p>
+<h2 id="intermediate-states-for-batch-decapsulation"><a class="hanchor" href="#intermediate-states-for-batch-decapsulation" aria-hidden="true" tabindex="-1">#</a>Estados intermedios para desencapsulación por lotes</h2>
+<p>Una interfaz de clausura escalar no es necesariamente la forma más eficiente de programar intentos entre varios textos cifrados y claves de destinatario. Un estado intermedio opaco es una técnica de implementación sugerida para permitir que las etapas del descifrado interno se procesen por lotes sin devolver directamente material de clave no verificado como un resultado utilizable del KEM. No es una interfaz requerida; la API concreta de lotes permanece sin definir.</p>
+<p>El propósito de cualquier descomposición de este tipo es preservar el límite de liberación de texto plano de la operación escalar. La diversificación cambia el orden en que pueden ocurrir las verificaciones del texto cifrado, pero el procesamiento por lotes no debería liberar texto plano hasta que todas las verificaciones de ese intento se hayan completado con éxito. El estado intermedio puede mantener esas verificaciones pendientes asociadas con el intento correspondiente mientras permite la preparación compartida y el cálculo por lotes.</p>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Implementación de referencia</h1>
+<p>Este borrador no declara ninguna implementación de referencia. Los algoritmos Kopis subyacentes están enlazados en <sup><a href="#user-content-fn-kopis" id="user-content-fnref-kopis-3" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. Xiphos necesita vectores de prueba independientes y revisión de seguridad para claves diversificadas y desencapsulación compuesta.</p>
+<h1 id="open-issues"><a class="hanchor" href="#open-issues" aria-hidden="true" tabindex="-1">#</a>Cuestiones abiertas</h1>
+<ul>
+<li>Agregar análisis del vector de secreto compartido, la derivación de clave alternativa y la validación diferida.</li>
+</ul>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>Referencias</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Notas al pie</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Información sobre BCP 14 — «RFC 2119: Key words for use in RFCs to Indicate Requirement Levels» y «RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words»</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-kopis">
+<p><a href="https://c2sp.org/kopis@v1.0.0">C2SP: Kopis KEM, versión 1.0.0</a> <a href="#user-content-fnref-kopis" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-kopis-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-kopis-3" data-footnote-backref="" aria-label="Back to reference 2-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+</ol>
+</section>
