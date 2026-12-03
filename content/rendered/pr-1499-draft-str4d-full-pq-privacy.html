@@ -1,0 +1,477 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT", "SHOULD", and "MAY" in this document
+are to be interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only
+when, they appear in all capitals.</p>
+<p>The character § is used when referring to sections of the Zcash Protocol
+Specification. <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<p>The terms "Mainnet" and "Testnet" in this document are to be interpreted
+as defined in the Zcash Protocol Specification <sup><a href="#user-content-fn-protocol-networks" id="user-content-fnref-protocol-networks" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</p>
+<p>The term "network upgrade" is used as described in ZIP 200 <sup><a href="#user-content-fn-zip-0200" id="user-content-fnref-zip-0200" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>.</p>
+<p>The terms below are to be interpreted as follows:</p>
+<dl><dt>KEM</dt><dd>Key exchange mechanism. A method of securely conveying a symmetric key from
+a sender to a recipient.</dd><dt>Hybrid receiver</dt><dd>A ZIP 316 experimental Sapling or Orchard Receiver containing the protocol's
+<math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> together with the Xiphos-768 public key diversified by <math><mi>𝖽</mi></math>.</dd><dt>Payment output</dt><dd>An ordinary shielded output whose note ciphertext is encrypted with the
+hybrid note key.</dd></dl>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>A publicly shared shielded address lets a quantum adversary recover its
+classical incoming viewing key and recognize payments to it. This draft
+proposes hybrid note encryption using the existing Sapling or Orchard ECDH
+shared secret and Xiphos, a diversifiable variant of Kopis.
+The resulting note key depends on both secrets; the note commitment and
+spending circuit remain unchanged. Hybrid Sapling payments use the Sapling
+pool; hybrid Orchard payments use the Ironwood pool.</p>
+<p>In the proposed network-upgrade format, each hybrid payment output carries
+a Xiphos ciphertext alongside its ephemeral public key, allowing the wallet
+to trial-decrypt that output directly. The wallet uses one long-lived Xiphos
+secret key to scan payments to multiple diversified public keys without
+recording issued addresses.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>The Zcash shielded protocols hide the link between a sender and recipient via
+two mechanisms:</p>
+<ul>
+<li>Zero-knowledge proofs: privately enforcing transaction correctness.</li>
+<li>In-band secret distribution: encrypting the note given to the recipient
+on-chain.</li>
+</ul>
+<p>With the looming threat of quantum computers, it is necessary to update the
+Zcash protocol to preserve privacy in the face of quantum adversaries. The
+zero-knowledge proofs were designed from the start to favour privacy over
+correctness; the witness data is unrecoverable to a quantum adversary.</p>
+<p>For in-band secret distribution, post-quantum privacy is possible in the
+current protocols, by design, but only for a subset of use cases. There was a
+known design limitation due to a lack of suitable cryptographic primitives at
+the time: if a recipients' address is known to the quantum adversary (for
+instance, it is posted publicly as a donation address, revealed in an
+interaction with a different transparent chain, or leaked by a sender), the
+quantum adversary can recover the incoming viewing key and gain visibility of
+that account's externally-incoming transactions.</p>
+<p>This does not reveal spends from the account (because learning the IVK does
+not reveal the full viewing key), nor does it reveal wallet-internal
+transactions for wallets using internal IVKs (because addresses derived from
+these are never revealed). However, it means that in practice, users cannot
+achieve full post-quantum privacy for many common Zcash use cases. Only users
+who give out addresses privately will have post-quantum privacy, and only as
+long as their out-of-band communications (over which they give out those
+addresses, or over which they send notes instead of using in-band secret
+distribution) are post-quantum private (and not eventually revealed).</p>
+<p>TODO: Fill in missing paragraphs here.</p>
+<p>The latter of these imposes a requirement on the recipient to trial-decrypt
+every output on the chain, in order to find the outputs sent to them. This
+imposes a scanning cost that is linear in the number of spend authorities the
+recipient controls. Using standard encryption techniques, a user that wished
+to give out multiple independent recipient addresses would be required to
+generate independent spend authorities, significantly increasing the scanning
+cost. The solution to this in the Zcash ecosystem is diversification: the
+ability to derive multiple recipient addresses from the same spend authority.</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<p>If the hybrid construction is secure and wallets do not expose a classical-only
+recognition signal, it aims to hide recipient note contents and ownership even
+when a quantum adversary knows the published receiver. It does not make the
+underlying spending authorization post-quantum secure, nor protect old outputs.</p>
+<p>Classical diversified addresses are not unlinkable to quantum adversaries.</p>
+<p>As long as the classical receiver is present in recipient addresses, addresses
+will not be unlinkable to quantum adversaries: the classical IVK can be
+recovered and then used for linking. This hybrid approach still provides value
+by enabling post-quantum privacy of on-chain transactions, and the use of
+Xiphos means that scanning efficiency is maintained for multiple addresses.
+But a further change will be necessary to replace the classically-diversified
+receiver in circuits with a post-quantum diversified receiver, in order to
+recover post-quantum unlinkability. At that time, the post-quantum receiver
+should be migrated to remove the classical component, and remove the hybrid
+encryption from on-chain transactions.</p>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>
+<p>A publicly shared hybrid receiver can be used to receive payments without
+exposing those payments to an adversary who can break the existing ECDH
+mechanism but not Xiphos or the hybrid note-encryption construction.</p>
+</li>
+<li>
+<p>A wallet can detect payments to multiple diversified hybrid receivers
+using one incoming viewing key and one associated Xiphos secret key, without
+keeping a list of the receivers or recognizing payments by ECDH alone.</p>
+</li>
+<li>
+<p>Each hybrid payment output includes the Xiphos ciphertext needed to
+trial-decrypt its note.</p>
+</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<ul>
+<li>
+<p>Existing addresses do not gain post-quantum privacy; address rotation is expected.</p>
+</li>
+<li>
+<p>No circuit changes to the existing pools or spending proofs are part of this
+proposal.</p>
+</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<h2 id="xiphos-construction"><a class="hanchor" href="#xiphos-construction" aria-hidden="true" tabindex="-1">#</a>Xiphos construction</h2>
+<p>This draft uses the Xiphos construction specified in <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, including
+its key generation, encapsulation, composed decapsulation, and batch
+semantics. Xiphos imports its PKE arithmetic and encodings from Kopis
+<sup><a href="#user-content-fn-kopis" id="user-content-fnref-kopis" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>; its functions and cryptographic definitions are not redefined
+here. The Zcash-specific parameter selection, key derivation, receivers,
+and ciphertext placement are specified below.</p>
+<h2 id="pq-private-key-trees"><a class="hanchor" href="#pq-private-key-trees" aria-hidden="true" tabindex="-1">#</a>PQ-private key trees</h2>
+<p>For each Sapling or Orchard full viewing key <math><mrow><mi>𝖿</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math>, derive its classical
+incoming viewing key <math><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub></math> as specified for that pool in the Zcash
+Protocol Specification <sup><a href="#user-content-fn-protocol-fvk-ivk" id="user-content-fnref-protocol-fvk-ivk" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>. Derive the 32-byte Xiphos
+incoming viewing key <math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math> from the <strong>same</strong> <math><mrow><mi>𝖿</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math>:</p>
+<math display="block" class="tml-display" style="display:block math;"><mrow><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>"</mi><mi>𝚉</mi><mi>𝚌</mi><mi>𝚊</mi><mi>𝚜</mi><msub><mi>𝚑</mi><mi>𝚇</mi></msub><mi>𝚒</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚘</mi><mi>𝚜</mi><mi>𝙸</mi><mi>𝚅</mi><mi>𝙺</mi><mn>𝟷</mn><mi>"</mi></mrow><mo separator="true">,</mo><mspace width="0.2778em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟶𝟷</mn></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗍</mi><mi>𝗈</mi><mi>𝖼</mi><mi>𝗈</mi><mi>𝗅</mi><mi>_</mi><mi>𝗂</mi><mi>𝖽</mi></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mrow><mi>𝗌</mi><mi>𝖼</mi><mi>𝗈</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mrow><mi>𝗋</mi><mi>𝖺</mi><mi>𝗐</mi><mi>_</mi><mi>𝖿</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>
+<p>Here <math><mrow><mi>𝗋</mi><mi>𝖺</mi><mi>𝗐</mi><mi>_</mi><mi>𝖿</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math> is the canonical 96-byte raw FVK encoding for the selected
+protocol <sup><a href="#user-content-fn-protocol-fvk-encoding" id="user-content-fnref-protocol-fvk-encoding" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup>. The key-derivation tag <math><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗍</mi><mi>𝗈</mi><mi>𝖼</mi><mi>𝗈</mi><mi>𝗅</mi><mi>_</mi><mi>𝗂</mi><mi>𝖽</mi></mrow></math>
+is <code>0x01</code> for Sapling or <code>0x02</code> for Orchard (including its use in the Ironwood
+pool); it is not a ZIP 248 bundle type. <math><mrow><mi>𝗌</mi><mi>𝖼</mi><mi>𝗈</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math> is <code>0x00</code> for the
+external FVK or <code>0x01</code> for its internal FVK. The leading <code>0x01</code> is the
+version of this Xiphos key derivation. <code>BLAKE2b-256</code> uses a 32-byte output
+and the 16-byte ASCII personalization shown above. The input is exactly
+99 bytes. Derive the internal FVK first using the existing pool rules
+<sup><a href="#user-content-fn-zip-0032" id="user-content-fnref-zip-0032" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup>, then apply this function to it with <math><mrow><mrow><mi>𝗌</mi><mi>𝖼</mi><mi>𝗈</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>0</mn><mi>x</mi><mn>01</mn></mrow></math>.</p>
+<p>The Zcash integration in this draft provisionally instantiates Xiphos
+<sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> with the Kopis-768 parameter set <sup><a href="#user-content-fn-kopis" id="user-content-fnref-kopis-2" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> and
+<code>DIVERSIFIER_SIZE = 11</code>. This selects Xiphos-768, with <code>SK_SIZE = 32</code>,
+<code>PK_SIZE = 992</code>, and <code>CT_SIZE = 1088</code> bytes. The receiver and transaction
+byte lengths below assume this choice; the final integration parameters
+remain to be selected. Use <code>XiphosSkToPk</code>, <code>XiphosEncap</code>, and
+<code>XiphosDecap</code> as specified in <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos-3" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> with these parameters. For
+key derivation and decapsulation, use the 32-byte <math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math> as the
+Xiphos secret key. For a valid ordinary <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math>, use the
+protocol's raw 11-byte diversifier <math><mi>𝖽</mi></math> and derive
+<math><mrow><msubsup><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi><mi>X</mi></msubsup><mo>=</mo><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖲</mi><mi>𝗄</mi><mi>𝖳</mi><mi>𝗈</mi><mi>𝖯</mi><mi>𝗄</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo separator="true">,</mo><mi>𝖽</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. Protocol and scope
+separation are provided by the derivation of <math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math>, not by Xiphos.</p>
+<p>The following experimental ZIP 316 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> Receiver and IVK Types
+are defined for each protocol:</p>
+<ul>
+<li>The hybrid Sapling Receiver Type has Typecode <code>0xFFFA</code>, and the hybrid
+Orchard Receiver Type has Typecode <code>0xFFFB</code>. Each 1,035-byte Receiver
+Encoding is the corresponding protocol's 43-byte raw <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> payment
+address followed by the 992-byte <math><msubsup><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi><mi>X</mi></msubsup></math>.</li>
+<li>The hybrid Sapling IVK Type has Typecode <code>0xFFFC</code>, and the hybrid
+Orchard IVK Type has Typecode <code>0xFFFD</code>. Each 96-byte IVK Encoding is the
+corresponding protocol's 64-byte ZIP 316 IVK Encoding (containing <math><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub></math>)
+followed by the 32-byte <math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math> derived from the same full viewing key
+and scope as <math><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub></math>.</li>
+</ul>
+<p>To derive a hybrid Receiver from such an IVK, derive <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> from the
+pool IVK Encoding at the selected diversifier index as in ZIP 316, then
+compute <math><mrow><msubsup><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi><mi>X</mi></msubsup><mo>=</mo><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖲</mi><mi>𝗄</mi><mi>𝖳</mi><mi>𝗈</mi><mi>𝖯</mi><mi>𝗄</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo separator="true">,</mo><mi>𝖽</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</p>
+<p>Consumers MUST reject a Unified Address containing a hybrid Receiver
+whose encoding is not 1,035 bytes, or whose <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> or <math><msubsup><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi><mi>X</mi></msubsup></math>
+encoding is invalid. A sender that supports hybrid payments MUST prefer
+a hybrid Receiver Type to the conventional Receiver Type for the same protocol.
+A hybrid-only UA contains exactly one hybrid Receiver. A sender paying a hybrid
+Orchard Receiver MUST use the Ironwood pool, consistent with ZIP 326 <sup><a href="#user-content-fn-zip-0326" id="user-content-fnref-zip-0326" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>.</p>
+<div class="note"></div>
+<p>These Typecodes are experimental; none is permanently allocated.</p>
+<p>For incoming scanning, the wallet derives or retains the pool IVK and
+<math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math> from the same full viewing key and scope; it need not retain issued
+diversifiers.</p>
+<div class="note"></div>
+<p>A conventional pool IVK item alone does not carry <math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math>; the hybrid IVK
+item carries both the pool's IVK Encoding and <math><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup></math>.</p>
+<h2 id="hybrid-in-band-secret-distribution"><a class="hanchor" href="#hybrid-in-band-secret-distribution" aria-hidden="true" tabindex="-1">#</a>Hybrid in-band secret distribution</h2>
+<p>Hybrid note encryption uses the Xiphos-768 instantiation selected in
+PQ-private key trees above, with Xiphos's operations defined in <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos-4" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>,
+and the existing protocol's ECDH and note-plaintext rules: Sapling for the
+Sapling pool and Orchard for the Ironwood pool. Note creation and validation
+use the lead byte and note commitment of the payment's pool. In particular,
+Ironwood uses the recoverable note plaintext (lead byte <code>0x03</code>) specified in
+ZIP 2005 <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>.</p>
+<div class="warning"></div>
+<p>The hybrid KDF has not received security analysis. This construction has
+no audited post-quantum privacy claim.</p>
+<p>For both encryption and decryption, let the following be as defined for the
+corresponding pool in the protocol specification's in-band secret distribution
+algorithms <sup><a href="#user-content-fn-protocol-inband" id="user-content-fnref-protocol-inband" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup>:</p>
+<ul>
+<li><math><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi></mrow></math>, <math><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝗍</mi></mrow></math>, <math><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝗍</mi></mrow></math>, and <math><mrow><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi></mrow><mi>𝐊</mi></mrow></math>;</li>
+<li><math><mrow><mi>𝖪</mi><mi>𝖠</mi></mrow></math>, <math><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi></mrow></math>, and <math><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖠</mi><mi>𝗀</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖾</mi></mrow></math>;</li>
+<li><math><mi>G</mi></math>, <math><msub><mi>ℓ</mi><mi>G</mi></msub></math>, <math><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub></math>, <math><msub><mrow><mi>𝖺</mi><mi>𝖻</mi><mi>𝗌</mi><mi>𝗍</mi></mrow><mi>G</mi></msub></math>, <math><msub><mi>r</mi><mi>G</mi></msub></math>, and <math><msub><mrow><mi>𝖤</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>G</mi></msub></math>;</li>
+<li><math><msup><mrow><mi>𝖯</mi><mi>𝖱</mi><mi>𝖥</mi></mrow><mrow><mi>o</mi><mi>c</mi><mi>k</mi></mrow></msup></math> and <math><msup><mrow><mi>𝖯</mi><mi>𝖱</mi><mi>𝖥</mi></mrow><mrow><mi>e</mi><mi>x</mi><mi>p</mi><mi>a</mi><mi>n</mi><mi>d</mi></mrow></msup></math>;</li>
+<li><math><mrow><mi>𝖣</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝖿</mi><mi>𝗒</mi><mi>𝖧</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi></mrow></math>, <math><mrow><mi>𝖭</mi><mi>𝗈</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗆</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi></mrow></math>, <math><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow></math>, and <math><msup><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖡</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝖾</mi></mrow><mrow><mi>O</mi><mi>r</mi><mi>c</mi><mi>h</mi><mi>a</mi><mi>r</mi><mi>d</mi></mrow></msup></math>;</li>
+<li><math><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow></math>, <math><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖨</mi><mi>𝖯</mi></mrow></math>, <math><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mi>𝖯</mi></mrow></math>, and <math><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow></math>.</li>
+</ul>
+<p>For both algorithms, define the following hybrid-specific parameters and
+functions:</p>
+<ul>
+<li>Let <math><mrow><mi>e</mi><mi>n</mi><mi>c</mi><mn>32</mn><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> denote the first 32 bytes of the
+corresponding pool's ordinary KDF input <sup><a href="#user-content-fn-protocol-kdf" id="user-content-fnref-protocol-kdf" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup>.</li>
+<li>Let <math><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗉</mi></mrow></math> and <math><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗉</mi></mrow></math> be the functions
+defined in <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos-5" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, with the parameters selected in PQ-private key trees.</li>
+<li>Let <math><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow></math> be <math><msup><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow><mrow><mi>X</mi><mi>S</mi><mi>a</mi><mi>p</mi><mi>l</mi><mi>i</mi><mi>n</mi><mi>g</mi></mrow></msup></math> or
+<math><msup><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow><mrow><mi>X</mi><mi>O</mi><mi>r</mi><mi>c</mi><mi>h</mi><mi>a</mi><mi>r</mi><mi>d</mi></mrow></msup></math> for the corresponding pool, replacing its
+ordinary KDF.</li>
+</ul>
+<p>Define the hybrid Sapling KDF as:</p>
+<math display="block" class="tml-display" style="display:block math;"><mrow><msup><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow><mrow><mi>X</mi><mi>S</mi><mi>a</mi><mi>p</mi><mi>l</mi><mi>i</mi><mi>n</mi><mi>g</mi></mrow></msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo separator="true">,</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo separator="true">,</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝚉</mi><mi>𝚌</mi><mi>𝚊</mi><mi>𝚜</mi><mi>𝚑</mi><mi>𝚇</mi><mi>𝚂</mi><mi>𝚊</mi><mi>𝚙</mi><mi>𝚕</mi><mi>𝚒</mi><mi>𝚗</mi><mi>𝚐</mi><mi>𝙺</mi><mi>𝙳</mi><mi>𝙵</mi></mrow><mo separator="true">,</mo><mspace width="0.2778em"></mspace><mrow><mi>𝖾</mi><mi>𝗇</mi><mi>𝖼</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>.</mi></mrow></math>
+<p>Define the hybrid Orchard KDF as:</p>
+<math display="block" class="tml-display" style="display:block math;"><mrow><msup><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow><mrow><mi>X</mi><mi>O</mi><mi>r</mi><mi>c</mi><mi>h</mi><mi>a</mi><mi>r</mi><mi>d</mi></mrow></msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo separator="true">,</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo separator="true">,</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝚉</mi><mi>𝚌</mi><mi>𝚊</mi><mi>𝚜</mi><mi>𝚑</mi><mi>𝚇</mi><mi>𝙾</mi><mi>𝚛</mi><mi>𝚌</mi><mi>𝚑</mi><mi>𝚊</mi><mi>𝚛</mi><mi>𝚍</mi><mi>𝙺</mi><mi>𝙳</mi><mi>𝙵</mi></mrow><mo separator="true">,</mo><mspace width="0.2778em"></mspace><mrow><mi>𝖾</mi><mi>𝗇</mi><mi>𝖼</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mi>.</mi></mrow></math>
+<p>Here <math><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow></math> uses a 32-byte output. Each KDF uses
+its 16-byte personalization string exactly as shown, without padding.
+Each KDF input is 96 bytes:
+the concatenation of three 32-byte values, with no pool identifier byte.
+The KDF uses the original <math><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow></math> field bytes, not a
+re-encoding of <math><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow></math>.</p>
+<h3 id="encryption-sapling-and-orchard"><a class="hanchor" href="#encryption-sapling-and-orchard" aria-hidden="true" tabindex="-1">#</a>Encryption (Sapling and Orchard)</h3>
+<p>Let <math><msub><mi>𝗀</mi><mi>d</mi></msub></math>, <math><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow></math>, <math><mrow><mi>𝗈</mi><mi>𝗏</mi><mi>𝗄</mi></mrow></math>, <math><mrow><mi>𝐧</mi><mi>𝐩</mi></mrow></math>,
+<math><mrow><mi>𝖼</mi><mi>𝗏</mi></mrow></math>, and <math><mrow><mi>𝖼</mi><mi>𝗆</mi></mrow></math> be as defined for the corresponding
+pool's encryption algorithm <sup><a href="#user-content-fn-protocol-encrypt" id="user-content-fnref-protocol-encrypt" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>.</p>
+<p>Let <math><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub></math> and <math><msubsup><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi><mi>X</mi></msubsup></math> be the classical and
+Xiphos keys in the hybrid Receiver, respectively.</p>
+<p>Then to encrypt:</p>
+<ul>
+<li>Let <math><msup><mi>𝖯</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup></math> be the raw encoding of <math><mrow><mi>𝐧</mi><mi>𝐩</mi></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo>=</mo><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo separator="true">,</mo><msub><mi>𝗀</mi><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo>=</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><msub><mi>ℓ</mi><mi>G</mi></msub></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo>=</mo><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖠</mi><mi>𝗀</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖾</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Choose random <math><mrow><mi>𝗆</mi><mrow><mover><mo stretchy="false">←</mo><mi>R</mi></mover></mrow><msup><mrow><mo fence="true" form="prefix" stretchy="false">{</mo><mn>0,1</mn><mo fence="true" form="postfix" stretchy="false">}</mo></mrow><mn>256</mn></msup></mrow></math>, independently of the other random choices for this note.</li>
+<li>Let <math><mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo separator="true">,</mo><msup><mrow><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗉</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝗆</mi><mo separator="true">,</mo><msubsup><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi><mi>X</mi></msubsup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><msup><mi>𝖪</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo>=</mo><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo separator="true">,</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo separator="true">,</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><msup><mi>𝖢</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo>=</mo><msub><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝗍</mi></mrow><msup><mi>𝖪</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mi>𝖯</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>If <math><mrow><mrow><mi>𝗈</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mo>=</mo><mi>⊥</mi></mrow></math>:
+<ul>
+<li>Choose random <math><mrow><mrow><mi>𝗈</mi><mi>𝖼</mi><mi>𝗄</mi></mrow><mrow><mover><mo stretchy="false">←</mo><mi>R</mi></mover></mrow><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi></mrow><mi>𝐊</mi></mrow></math> and
+<math><mrow><mrow><mi>𝐨</mi><mi>𝐩</mi></mrow><mrow><mover><mo stretchy="false">←</mo><mi>R</mi></mover></mrow><msup><mrow><mo fence="true" form="prefix" stretchy="false">{</mo><mn>0,1</mn><mo fence="true" form="postfix" stretchy="false">}</mo></mrow><mrow><msub><mi>ℓ</mi><mi>G</mi></msub><mo>+</mo><mn>256</mn></mrow></msup></mrow></math> independently.</li>
+</ul>
+</li>
+<li>Otherwise:
+<ul>
+<li>Let <math><mrow><mrow><mi>𝖼</mi><mi>𝗏</mi><mi>𝖥</mi><mi>𝗂</mi><mi>𝖾</mi><mi>𝗅</mi><mi>𝖽</mi></mrow><mo>=</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><msub><mi>ℓ</mi><mi>G</mi></msub></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖼</mi><mi>𝗏</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝖼</mi><mi>𝗆</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖥</mi><mi>𝗂</mi><mi>𝖾</mi><mi>𝗅</mi><mi>𝖽</mi></mrow><mo>=</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝖤</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖼</mi><mi>𝗆</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝗈</mi><mi>𝖼</mi><mi>𝗄</mi></mrow><mo>=</mo><msubsup><mrow><mi>𝖯</mi><mi>𝖱</mi><mi>𝖥</mi></mrow><mrow><mi>𝗈</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mrow><mi>o</mi><mi>c</mi><mi>k</mi></mrow></msubsup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖼</mi><mi>𝗏</mi><mi>𝖥</mi><mi>𝗂</mi><mi>𝖾</mi><mi>𝗅</mi><mi>𝖽</mi></mrow><mo separator="true">,</mo><mrow><mi>𝖼</mi><mi>𝗆</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖥</mi><mi>𝗂</mi><mi>𝖾</mi><mi>𝗅</mi><mi>𝖽</mi></mrow><mo separator="true">,</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝐨</mi><mi>𝐩</mi></mrow><mo>=</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mrow><msub><mi>ℓ</mi><mi>G</mi></msub><mo>+</mo><mn>256</mn></mrow></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+</ul>
+</li>
+<li>Let <math><mrow><msup><mi>𝖢</mi><mrow><mi>o</mi><mi>u</mi><mi>t</mi></mrow></msup><mo>=</mo><msub><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝗍</mi></mrow><mrow><mi>𝗈</mi><mi>𝖼</mi><mi>𝗄</mi></mrow></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝐨</mi><mi>𝐩</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+</ul>
+<p>The payment note ciphertext is <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo separator="true">,</mo><msup><mi>𝖢</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo separator="true">,</mo><msup><mi>𝖢</mi><mrow><mi>o</mi><mi>u</mi><mi>t</mi></mrow></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math>.
+The transaction encoding specifies where <math><msup><mrow><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>X</mi></msup></math> is placed.</p>
+<h3 id="decryption-using-an-incoming-viewing-key-sapling-and-orchard"><a class="hanchor" href="#decryption-using-an-incoming-viewing-key-sapling-and-orchard" aria-hidden="true" tabindex="-1">#</a>Decryption using an Incoming Viewing Key (Sapling and Orchard)</h3>
+<p>Let <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo separator="true">,</mo><msup><mi>𝖢</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo separator="true">,</mo><msup><mi>𝖢</mi><mrow><mi>o</mi><mi>u</mi><mi>t</mi></mrow></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> be the note ciphertext,
+<math><mrow><mi>𝚌</mi><mi>𝚖</mi><mo lspace="0em" rspace="0em">∗</mo></mrow></math> the commitment field, and <math><mrow><mi>𝗉</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗅</mi></mrow></math>,
+<math><mrow><mi>𝖻</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖧</mi><mi>𝖾</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗁</mi><mi>𝗍</mi></mrow></math>, <math><mrow><mi>𝗍</mi><mi>𝗑</mi><mi>𝖵</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝗈</mi><mi>𝗇</mi></mrow></math>, and
+<math><msup><mrow><mi>𝖺</mi><mi>𝗅</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝗐</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖫</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mi>p</mi><mi>o</mi><mi>o</mi><mi>l</mi></mrow></msup></math> be as defined for the pool's
+incoming-viewing-key decryption algorithm <sup><a href="#user-content-fn-protocol-decryptivk" id="user-content-fnref-protocol-decryptivk" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup>.</p>
+<p>Let <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub><mo separator="true">,</mo><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> be paired keys of the same full viewing key and scope,
+with <math><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub></math> taking the place of the pool's incoming viewing key in that
+algorithm. Let <math><msup><mrow><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>X</mi></msup></math> be the Xiphos ciphertext associated with
+the output.</p>
+<p>To decrypt:</p>
+<ul>
+<li>Let <math><mrow><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo>=</mo><msub><mrow><mi>𝖺</mi><mi>𝖻</mi><mi>𝗌</mi><mi>𝗍</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. If <math><mrow><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo>=</mo><mi>⊥</mi></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo>=</mo><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖠</mi><mi>𝗀</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖾</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub><mo separator="true">,</mo><mrow><mi>𝖾</mi><mi>𝗉</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+</ul>
+<p>Call <math><mrow><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗉</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo separator="true">,</mo><msup><mrow><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>X</mi></msup><mo separator="true">,</mo><mi>d</mi><mi>e</mi><mi>c</mi><mi>r</mi><mi>y</mi><mi>p</mi><mi>t</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> with the closure
+below, whose input is <math><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup></math>. Map its single error to <math><mi>⊥</mi></math> and
+return its successful value. Within the closure, each instruction to return
+<math><mi>⊥</mi></math> means closure failure, not an early return from <math><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗉</mi></mrow></math>:
+re-encryption validation still runs. These are logical rejection conditions;
+implementations MUST accumulate failures and use constant-time selections
+and dummy intermediates rather than secret-dependent early exits, including
+after failed authenticated decryption.</p>
+<ul>
+<li>Let <math><mrow><msup><mi>𝖪</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo>=</mo><mrow><mi>𝖪</mi><mi>𝖣</mi><mi>𝖥</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗌</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖲</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗍</mi></mrow><mo separator="true">,</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow><mo separator="true">,</mo><msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝗌</mi><mi>𝗌</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><msup><mi>𝖯</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo>=</mo><msub><mrow><mi>𝖲</mi><mi>𝗒</mi><mi>𝗆</mi><mi>.</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝗍</mi></mrow><msup><mi>𝖪</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mi>𝖢</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. If <math><mrow><msup><mi>𝖯</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup><mo>=</mo><mi>⊥</mi></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>Extract <math><mrow><mrow><mi>𝐧</mi><mi>𝐩</mi></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi></mrow><mo separator="true">,</mo><mi>𝖽</mi><mo separator="true">,</mo><mi>𝗏</mi><mo separator="true">,</mo><mrow><mi>𝗋</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mo separator="true">,</mo><mrow><mi>𝗆</mi><mi>𝖾</mi><mi>𝗆</mi><mi>𝗈</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> from <math><msup><mi>𝖯</mi><mrow><mi>e</mi><mi>n</mi><mi>c</mi></mrow></msup></math>. If decoding fails, return <math><mi>⊥</mi></math>.</li>
+<li>If <math><mrow><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi></mrow><mo>∉</mo><msup><mrow><mi>𝖺</mi><mi>𝗅</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝗐</mi><mi>𝖾</mi><mi>𝖽</mi><mi>𝖫</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mrow><mi>p</mi><mi>o</mi><mi>o</mi><mi>l</mi></mrow></msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖻</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖧</mi><mi>𝖾</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗁</mi><mi>𝗍</mi></mrow><mo separator="true">,</mo><mrow><mi>𝗍</mi><mi>𝗑</mi><mi>𝖵</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝗈</mi><mi>𝗇</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>For Sapling, let <math><mrow><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝖾</mi><mi>_</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>4</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></math> and <math><mrow><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝖾</mi><mi>_</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>5</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></math>.</li>
+<li>For Ironwood, let <math><mrow><mi>𝞀</mi><mo>=</mo><mrow><mi>𝚗</mi><msup><mi>𝚏</mi><mrow class="tml-lrg-pad"><mi>𝚘</mi><mi>𝚕</mi><mi>𝚍</mi></mrow></msup></mrow></mrow></math> from the same action, let <math><mrow><mtext style="color:#b22222;">\𝗋𝗁𝗈𝖡𝗒𝗍𝖾𝗌</mtext><mo>=</mo><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝞀</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, and let <math><mrow><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝖾</mi><mi>_</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>4</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mtext style="color:#b22222;">\𝗋𝗁𝗈𝖡𝗒𝗍𝖾𝗌</mtext></mrow></math>.</li>
+<li>Let <math><mrow><msub><mi>𝗀</mi><mi>d</mi></msub><mo>=</mo><mrow><mi>𝖣</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝖿</mi><mi>𝗒</mi><mi>𝖧</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. For Sapling, if <math><mrow><msub><mi>𝗀</mi><mi>d</mi></msub><mo>=</mo><mi>⊥</mi></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>If <math><mrow><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi></mrow><mo>≠</mo><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟶𝟷</mn></mrow></mrow></math>:
+<ul>
+<li>Let <math><mrow><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo>=</mo><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msubsup><mrow><mi>𝖯</mi><mi>𝖱</mi><mi>𝖥</mi></mrow><mrow><mi>𝗋</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mrow><mi>e</mi><mi>x</mi><mi>p</mi><mi>a</mi><mi>n</mi><mi>d</mi></mrow></msubsup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝖾</mi><mi>_</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>If <math><mrow><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><msub><mi>ℓ</mi><mi>G</mi></msub></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖾</mi><mi>𝗌</mi><mi>𝗄</mi></mrow><mo separator="true">,</mo><msub><mi>𝗀</mi><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>≠</mo><mrow><mi>𝚎</mi><mi>𝚙</mi><mi>𝚑</mi><mi>𝚎</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚛</mi><mi>𝚊</mi><mi>𝚕</mi><mi>𝙺</mi><mi>𝚎</mi><mi>𝚢</mi></mrow></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+</ul>
+</li>
+<li>Let <math><mrow><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo>=</mo><mrow><mi>𝖪</mi><mi>𝖠</mi><mi>.</mi><mi>𝖣</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub><mo separator="true">,</mo><msub><mi>𝗀</mi><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>For Ironwood (lead byte <code>0x03</code>), derive the commitment randomness inputs as in ZIP 2005 <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005-2" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>:
+<ul>
+<li>Let <math><mrow><mi>𝞇</mi><mo>=</mo><msup><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖡</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝖾</mi></mrow><mrow><mi>O</mi><mi>r</mi><mi>c</mi><mi>h</mi><mi>a</mi><mi>r</mi><mi>d</mi></mrow></msup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msubsup><mrow><mi>𝖯</mi><mi>𝖱</mi><mi>𝖥</mi></mrow><mrow><mi>𝗋</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mrow><mi>e</mi><mi>x</mi><mi>p</mi><mi>a</mi><mi>n</mi><mi>d</mi></mrow></msubsup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>9</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mtext style="color:#b22222;">\𝗋𝗁𝗈𝖡𝗒𝗍𝖾𝗌</mtext><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝖾</mi><mi>_</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟶</mn><mi>𝙱</mi></mrow><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mi>𝗀</mi><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖡</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗋</mi><mi>𝖾</mi><mi>𝗉</mi><mi>𝗋</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>64</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝗏</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo lspace="0.2222em" rspace="0.2222em">‖</mo><mtext style="color:#b22222;">\𝗋𝗁𝗈𝖡𝗒𝗍𝖾𝗌</mtext><mo lspace="0.2222em" rspace="0.2222em">‖</mo><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝞇</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+</ul>
+</li>
+<li>Let <math><mrow><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo>=</mo><msub><mrow><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mn>𝟤</mn><mi>𝖨</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗋</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> if <math><mrow><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi></mrow><mo>=</mo><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟶𝟷</mn></mrow></mrow></math>; otherwise let <math><mrow><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo>=</mo><mrow><mi>𝖳</mi><mi>𝗈</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msubsup><mrow><mi>𝖯</mi><mi>𝖱</mi><mi>𝖥</mi></mrow><mrow><mi>𝗋</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mrow><mi>e</mi><mi>x</mi><mi>p</mi><mi>a</mi><mi>n</mi><mi>d</mi></mrow></msubsup><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗉</mi><mi>𝗋</mi><mi>𝖾</mi><mi>_</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. If <math><mrow><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo>≥</mo><msub><mi>r</mi><mi>G</mi></msub></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>For Sapling, let <math><mrow><mi>𝐧</mi><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo separator="true">,</mo><mi>𝗏</mi><mo separator="true">,</mo><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>For Ironwood, let <math><mrow><mi>𝐧</mi><mo>=</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo separator="true">,</mo><mi>𝗏</mi><mo separator="true">,</mo><mi>𝞀</mi><mo separator="true">,</mo><mi>𝞇</mi><mo separator="true">,</mo><mrow><mi>𝗋</mi><mi>𝖼</mi><mi>𝗆</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Let <math><mrow><msup><mrow><mi>𝖼</mi><mi>𝗆</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo>=</mo><mrow><mi>𝖭</mi><mi>𝗈</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗆</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝐧</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>. For Ironwood, if <math><mrow><msup><mrow><mi>𝖼</mi><mi>𝗆</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo>=</mo><mi>⊥</mi></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>If <math><mrow><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>256</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝖤</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗍</mi></mrow><mi>G</mi></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msup><mrow><mi>𝖼</mi><mi>𝗆</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝗋</mi></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>≠</mo><mrow><mi>𝚌</mi><mi>𝚖</mi><mo lspace="0em" rspace="0em">∗</mo></mrow></mrow></math>, return <math><mi>⊥</mi></math>.</li>
+<li>Return <math><mrow><mrow><mi>𝖮</mi><mi>𝗄</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝐧</mi><mo separator="true">,</mo><mrow><mi>𝗆</mi><mi>𝖾</mi><mi>𝗆</mi><mi>𝗈</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+</ul>
+<p>The wallet MUST NOT expose provisional outputs from failed trials.</p>
+<h3 id="batch-trial-decryption"><a class="hanchor" href="#batch-trial-decryption" aria-hidden="true" tabindex="-1">#</a>Batch trial decryption</h3>
+<p>For the direct ciphertext encoding defined below, each output supplies its
+own <code>ct_x</code> field. A wallet scans a batch of <math><mi>B</mi></math> outputs with <math><mi>V</mi></math> paired incoming
+viewing keys <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub><mo separator="true">,</mo><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math>, including each account and scope being scanned.
+The logical trials are the <math><mrow><mi>B</mi><mo>×</mo><mi>V</mi></mrow></math> output/key pairs. Each trial has the result
+of the single-output incoming-viewing-key decryption algorithm above.</p>
+<p>A wallet MAY implement these trials in the following stages:</p>
+<ol>
+<li>Prepare each output's public fields, retaining the original
+<code>ephemeralKey</code> bytes, commitment, ciphertext, and pool-specific context.
+Compute its Xiphos ciphertext hash and PKE ciphertext preparation once
+for reuse across incoming viewing keys. Publicly invalid ephemeral keys
+may be rejected as in single-output decryption.</li>
+<li>Prepare the incoming viewing keys. Batch the pool's ECDH operations where
+supported, and perform the first phase of Xiphos decapsulation for each
+eligible output/key pair. Retain an opaque pending state for each pair
+as described in the Batch Decapsulation section of <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos-6" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>.</li>
+<li>For each pair, combine its ECDH secret and provisional Xiphos secret with
+the hybrid KDF. Run the note-decryption closure, including plaintext,
+ephemeral-key, and commitment checks, in batches where supported. Each
+logical closure returns either the recovered diversifier and note data
+or failure without a diversifier.</li>
+<li>Complete Xiphos decapsulation for every pending trial, using its matching
+closure result. Failed closures use the fallback matrix seed and zero
+diversifier; they MUST NOT be filtered out before final validation.</li>
+<li>Only after completion, release successful notes and memos with their
+output and viewing-key associations. Deduplicate wallet records where
+multiple trials identify the same output.</li>
+</ol>
+<p>The batch implementation MUST preserve the single-trial constant-time and
+provisional-result confidentiality requirements. Public-field preparation
+can be shared across keys; ECDH secrets, recovered messages, and provisional
+Xiphos secrets are specific to their output/key pairs and MUST NOT be mixed.
+Key preparation MAY be retained across batches. Batch boundaries and work
+limits MUST NOT silently omit trials from the wallet's scan.</p>
+<p>Conventional note scanning proceeds independently. Neither success nor failure
+of conventional decryption permits skipping a hybrid trial. This describes
+full note decryption; compact-prefix scanning requires a separately specified
+integration and MUST NOT be treated as authenticated full-ciphertext decryption.</p>
+<h2 id="transaction-format-changes"><a class="hanchor" href="#transaction-format-changes" aria-hidden="true" tabindex="-1">#</a>Transaction format changes</h2>
+<p>The direct encoding uses a new ZIP 248 V7 bundle variant <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup> for
+each participating pool: Sapling (bundle type 2) and Ironwood (bundle type 4).
+It does not change variant 0 of either type or define a variant for the Orchard
+pool (bundle type 3). All outputs/actions in a bundle of the new
+variant have a 1,088-byte <code>ct_x</code> field immediately after <code>ephemeralKey</code>
+and before <code>encCiphertext</code> in each output's effecting-data encoding. It is
+present for every output/action in that variant and does not replace any
+existing field or add note-commitment proof constraints.</p>
+<p>For a hybrid payment, the <code>ct_x</code> field contains its <math><mrow><mi>𝖷</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗁</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝖤</mi><mi>𝗇</mi><mi>𝖼</mi><mi>𝖺</mi><mi>𝗉</mi></mrow></math> ciphertext. For a
+conventional output of the new variant, the sender fills <code>ct_x</code> with
+1,088 fresh random bytes and encrypts the note conventionally. A wallet
+scans each output with its paired <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub><mo separator="true">,</mo><msup><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>X</mi></msup><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> and ordinary viewing keys,
+without using conventional decryption to gate the hybrid attempt. Legacy
+transactions and variant 0 have no <code>ct_x</code> field.</p>
+<p>In this bundle variant, <code>ct_x</code> is effecting data. Insert its 1,088 bytes
+after <code>ephemeralKey</code> and before <code>encCiphertext[..52]</code> in each output/action
+compact digest of ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-2" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>; other digest inputs and
+personalizations follow variant 0. The authorized bundle includes the
+chosen <code>ct_x</code> bytes. Pool value-balance, note-commitment, proof, nullifier,
+and other rules are inherited from variant 0. Compact scanning data contains
+<code>ct_x</code> in addition to the existing commitment, <code>ephemeralKey</code>, and 52-byte
+<code>encCiphertext</code> prefix.</p>
+<div class="note"></div>
+<p>The V7 bundle variant identifiers, branch ID, Mainnet and Testnet activation
+heights, and compact-sync transport format are not assigned here.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
+<h2 id="diversifying-the-post-quantum-public-key"><a class="hanchor" href="#diversifying-the-post-quantum-public-key" aria-hidden="true" tabindex="-1">#</a>Diversifying the post-quantum public key</h2>
+<p>The construction-level rationale for Xiphos is in <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos-7" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>. For this Zcash
+integration, a sender can check the length and encoding of a supplied Xiphos
+public key, but cannot establish its relationship to <math><mi>𝖽</mi></math> without the
+recipient's secret key. A receiver derives its own public key from <math><mi>𝖽</mi></math>
+before re-encryption.</p>
+<p>Ordinary Kopis derives both the encapsulated key and re-encryption
+randomness from the decrypted message and a hash of the public key <sup><a href="#user-content-fn-kopis" id="user-content-fnref-kopis-3" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>.
+If that public key depends on <math><mi>𝖽</mi></math>, a wallet cannot calculate the key until
+after decrypting the note, which is where it learns <math><mi>𝖽</mi></math>. Xiphos instead
+derives a provisional note secret from <math><mi>𝗆</mi></math> and a hash of the ciphertext,
+without <math><mi>𝖽</mi></math>, and still binds re-encryption randomness to the diversified
+public key. After authenticated
+note decryption exposes <math><mi>𝖽</mi></math>, the wallet reconstructs the public key and
+checks the ciphertext by re-encryption. This separates trial decryption
+from final validation; it is a new cryptographic construction, not merely
+a new scheduling of ordinary Kopis decapsulation.</p>
+<h2 id="not-changing-note-commitments"><a class="hanchor" href="#not-changing-note-commitments" aria-hidden="true" tabindex="-1">#</a>Not changing note commitments</h2>
+<p>Notes in existing shielded protocols are conceptually the tuple <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo separator="true">,</mo><mrow><mi>𝗏</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝗎</mi><mi>𝖾</mi></mrow><mo separator="true">,</mo><mi>…</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math>.
+<math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> in these notes serves two separate purposes:</p>
+<ul>
+<li>It constrains who is permitted to spend the note.</li>
+<li>It defines who can correctly receive the note via in-band secret distribution.</li>
+</ul>
+<p>The former of these already has post-quantum privacy via the zero-knowledge proofs (which
+have statistical privacy, not computational), and thus does not need to be amended by this
+ZIP. For Ironwood-pool notes, ZIP 2005 <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005-3" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> supports recovery under a
+potential future protocol; it does not make current spend authorization
+post-quantum secure.</p>
+<p>The latter of these is checked implicitly during trial decryption <sup><a href="#user-content-fn-protocol-decryptivk" id="user-content-fnref-protocol-decryptivk-2" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup>.
+Summarising the details here: the note plaintext decrypted with <math><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub></math> only contains <math><mi>𝖽</mi></math>;
+<math><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub></math> is re-derived from <math><mi>𝖽</mi></math> and <math><msub><mrow><mi>𝗂</mi><mi>𝗏</mi><mi>𝗄</mi></mrow><mi>c</mi></msub></math>. Then if the resulting computed note commitment
+does not match the public note commitment in the transaction, the note is rejected.</p>
+<p>A successful hybrid note decryption still verifies the ordinary <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>𝖽</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>d</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> note
+commitment. The Xiphos public key is not included in that commitment.
+Whether the hybrid encryption's authenticated ciphertext and transaction
+binding are enough to prevent recipient-key substitution or replay across
+receiver contexts requires separate analysis; this draft does not infer
+that result solely from the commitment's existing spending constraints.</p>
+<h1 id="deployment"><a class="hanchor" href="#deployment" aria-hidden="true" tabindex="-1">#</a>Deployment</h1>
+<p>This ZIP is proposed for a network upgrade alongside, or after, ZIP 248
+<sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-3" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>.</p>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
+<p>TBD</p>
+<h1 id="open-issues"><a class="hanchor" href="#open-issues" aria-hidden="true" tabindex="-1">#</a>Open issues</h1>
+<ul>
+<li>Independent analysis of the Xiphos key derivation, hybrid KDF, receiver
+privacy, and cross-protocol use.</li>
+<li>Test the hybrid ZIP 316 IVK items and FVK restoration. Prepare
+independent Xiphos, KDF, and transaction round-trip test vectors.</li>
+<li>Analyse same-secret diversified Xiphos public keys and deferred validation,
+including multi-target privacy and potential related-key attacks.</li>
+</ul>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf">Zcash Protocol Specification, Version 2025.6.3 [NU6.1] or later</a> <a href="#user-content-fnref-protocol" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-networks">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#networks">Zcash Protocol Specification, Version 2025.6.3 [NU6.1]. Section 3.12: Mainnet and Testnet</a> <a href="#user-content-fnref-protocol-networks" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0200">
+<p><a href="/zip/200/">ZIP 200: Network Upgrade Mechanism</a> <a href="#user-content-fnref-zip-0200" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-xiphos">
+<p><a href="/prs/1499/draft-str4d-xiphos/">Xiphos: Diversifiable Kopis</a> <a href="#user-content-fnref-xiphos" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-xiphos-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-xiphos-3" data-footnote-backref="" aria-label="Back to reference 5-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-xiphos-4" data-footnote-backref="" aria-label="Back to reference 5-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-xiphos-5" data-footnote-backref="" aria-label="Back to reference 5-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-xiphos-6" data-footnote-backref="" aria-label="Back to reference 5-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-xiphos-7" data-footnote-backref="" aria-label="Back to reference 5-7" class="data-footnote-backref">↩<sup>7</sup></a></p>
+</li>
+<li id="user-content-fn-kopis">
+<p><a href="https://c2sp.org/kopis@v1.0.0">C2SP: Kopis KEM, version 1.0.0</a> <a href="#user-content-fnref-kopis" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-kopis-2" data-footnote-backref="" aria-label="Back to reference 6-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-kopis-3" data-footnote-backref="" aria-label="Back to reference 6-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-fvk-ivk">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#saplingkeycomponents">Zcash Protocol Specification, Sapling and Orchard key components and incoming viewing-key derivation</a> <a href="#user-content-fnref-protocol-fvk-ivk" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-fvk-encoding">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#saplingfullviewingkeyencoding">Zcash Protocol Specification, Sapling and Orchard full viewing-key encodings</a> <a href="#user-content-fnref-protocol-fvk-encoding" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0032">
+<p><a href="/zip/32/">ZIP 32: Shielded Hierarchical Deterministic Wallets, internal key derivation</a> <a href="#user-content-fnref-zip-0032" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0316">
+<p><a href="/zip/316/#experimental-usage">ZIP 316: Unified Addresses and Unified Viewing Keys, Experimental Usage</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0326">
+<p><a href="/zip/326/#restrictions-on-sending">ZIP 326: NU6.3 Consequences for Wallets. Restrictions on sending</a> <a href="#user-content-fnref-zip-0326" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2005">
+<p><a href="/zip/2005/">ZIP 2005: Ironwood Quantum Recoverability</a> <a href="#user-content-fnref-zip-2005" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-2005-2" data-footnote-backref="" aria-label="Back to reference 12-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-2005-3" data-footnote-backref="" aria-label="Back to reference 12-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-inband">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#saplingandorchardinband">Zcash Protocol Specification, In-band secret distribution (Sapling and Orchard)</a> <a href="#user-content-fnref-protocol-inband" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-kdf">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#concretesaplingkdf">Zcash Protocol Specification, Sapling and Orchard key agreement and KDFs</a> <a href="#user-content-fnref-protocol-kdf" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-encrypt">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#saplingandorchardencrypt">Zcash Protocol Specification, Encryption (Sapling and Orchard)</a> <a href="#user-content-fnref-protocol-encrypt" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-decryptivk">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#decryptivk">Zcash Protocol Specification, Version 2026.8.0 [NU6.3] or later. Decryption using an Incoming Viewing Key (Sapling and Orchard)</a> <a href="#user-content-fnref-protocol-decryptivk" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-protocol-decryptivk-2" data-footnote-backref="" aria-label="Back to reference 16-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 17-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 17-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+</ol>
+</section>
