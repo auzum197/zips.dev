@@ -53,6 +53,7 @@ export default function RootLayout({ children }: {
     return (<html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInit }}/>
+        <link rel="search" type="application/opensearchdescription+xml" title="zipreader" href="/opensearch.xml"/>
       </head>
       <body className="flex h-full flex-col">
         {/* One layout for all languages: the header stays mounted on a language
