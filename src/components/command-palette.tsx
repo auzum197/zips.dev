@@ -62,7 +62,8 @@ const LANGUAGES: Group[] = ["languages"];
 const MAX_TEXT = 6;
 const TEXT_DEBOUNCE_MS = 120;
 
-const isEditable = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+/** The element takes text or keys of its own: a key press there is not a shortcut. */
+export const isEditable = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 /** For matching a row that was typed without accents: "Español" → "espanol". */
 const unaccent = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /* `--ease-out` in globals.css, for the motion that JS drives here. */

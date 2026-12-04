@@ -1,8 +1,9 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/i18n/link";
 import { useTranslations } from "next-intl";
 import { useLabels } from "@/i18n/labels";
+import { isEditable } from "@/components/command-palette";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -71,6 +72,35 @@ export default function IndexFilters({ rows }: {
        movement. Text in the search box does not call this: the rows follow
        the keys with no delay. */
     const body = useRef<HTMLTableSectionElement>(null);
+    /* The first printable key on the page goes to the search box: the box
+       gets the focus on keydown, so the browser types the character there.
+       Space scrolls the page and "/" opens the command palette: the two stay
+       as they are. */
+    const search = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        function onKey(e: KeyboardEvent) {
+            if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing)
+                return;
+            if ([...e.key].length !== 1 || e.key === " " || e.key === "/")
+                return;
+            if (isEditable(e.target) || isEditable(document.activeElement))
+                return;
+            const box = search.current;
+            if (!box)
+                return;
+            box.focus({ preventScroll: true });
+            /* Bring the box into view when it is not, clear of the header in
+               each layout. The jump is instant: the first character filters
+               the rows, the page gets shorter, and that stops a smooth
+               scroll before the box is in view. */
+            const { top, bottom } = box.getBoundingClientRect();
+            const header = document.getElementById("site-header")?.getBoundingClientRect().bottom ?? 0;
+            if (top < header || bottom > window.innerHeight)
+                box.scrollIntoView({ block: "center", behavior: "instant" });
+        }
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
     const fade = useRef<Animation | null>(null);
     function settle() {
         fade.current?.cancel();
@@ -85,7 +115,7 @@ export default function IndexFilters({ rows }: {
     }
     return (<div className="mb-8">
       <div className="mb-3 flex flex-wrap gap-2">
-        <Input type="search" placeholder={t("filterPlaceholder")} aria-label={t("filterLabel")} className="min-w-0 max-w-sm flex-1 basis-64" value={query} onChange={(e) => setQuery(e.target.value)}/>
+        <Input ref={search} type="search" placeholder={t("filterPlaceholder")} aria-label={t("filterLabel")} className="min-w-0 max-w-sm flex-1 basis-64" value={query} onChange={(e) => setQuery(e.target.value)}/>
         <Select aria-label={t("byCategory")} className="max-sm:max-w-none max-sm:grow" placeholder={category === "all"} value={category} onChange={(e) => { settle(); setCategory(e.target.value); }}>
           <option value="all">{t("allCategories")}</option>
           {categories.map((c) => (<option key={c} value={c}>
