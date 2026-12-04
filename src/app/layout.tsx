@@ -50,16 +50,16 @@ const themeInit = `try{var t=localStorage.getItem("zd-theme");var d=t==="dark"||
 export default function RootLayout({ children }: {
     children: React.ReactNode;
 }) {
-    return (<html lang="en" suppressHydrationWarning>
+    return (<html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInit }}/>
       </head>
-      <body className="flex h-full flex-col">
+      <body>
         {/* One layout for all languages: the header stays mounted on a language
             change. Client components read their text from this provider. */}
         <I18nProvider messages={{ en, es }}>
           <SiteNav />
-          <div id="scroll-root" className="min-h-0 flex-1 overflow-y-auto">
+          <div id="page">
             <ScrollReset />
             <HeaderAutohide />
             <main className="mx-auto w-full max-w-[88rem] px-5 pb-12">{children}</main>

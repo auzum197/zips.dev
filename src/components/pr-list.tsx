@@ -39,7 +39,7 @@ function PrRow({ pr, existingZipNumbers, }: {
     const t = useTranslations("Common");
     const href = prPreviewHref(pr);
     const key = `${pr.repo}-${pr.number}`;
-    return (<li id={`pr-${key}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-border-subtle py-2.5 scroll-mt-18 [&:target]:bg-muted">
+    return (<li id={`pr-${key}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-border-subtle py-2.5 scroll-mt-[calc(var(--jump-top)+4.5rem)] [&:target]:bg-muted">
       <span className="shrink-0 font-mono text-xs text-faint tabular-nums">
         #{pr.number}
       </span>

@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
-/** The document does not scroll (see globals.css); #scroll-root does. Next.js
- *  resets only the document on navigation, so reset the scroller ourselves. */
+/** Goes to the top of the page on a path change, also when Next.js keeps the
+ *  position (it does that when the top of the new page is already in view). */
 export default function ScrollReset() {
     const pathname = usePathname();
     const first = useRef(true);
@@ -16,7 +16,7 @@ export default function ScrollReset() {
         // a language switch keeps the reader on the same paragraph (lib/language.ts)
         if ("langSwitch" in document.documentElement.dataset)
             return;
-        document.getElementById("scroll-root")?.scrollTo({ top: 0, behavior: "instant" });
+        window.scrollTo({ top: 0, behavior: "instant" });
     }, [pathname]);
     return null;
 }
