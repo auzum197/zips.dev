@@ -21,28 +21,35 @@ const STEP = 26; // ms between blocks
 const MAX_SPREAD = 300; // the last block starts no later than this
 interface Anchor {
     index: number;
-    /** Distance from the top of the scroller to the top of the block. */
+    /** Distance from the top of the reading area to the top of the block. */
     offset: number;
 }
 const article = () => document.querySelector<HTMLElement>("main article");
 const blocks = () => [...(article()?.querySelectorAll<HTMLElement>(BLOCKS) ?? [])];
+/** The top edge of the reading area: below the header when the header
+ *  takes its own band, the top of the window when it overlays the page. */
+function viewTop(): number {
+    const header = document.getElementById("site-header");
+    return header && getComputedStyle(header).position === "sticky" ? header.getBoundingClientRect().bottom : 0;
+}
 /** The block to hold still: the first one that starts in the top half of
  *  the view, so the line that stays in place is one the reader can see. When
  *  one long block fills the view, the block that crosses the top edge. */
-function readAnchor(scroller: HTMLElement): Anchor | null {
-    if (scroller.scrollTop <= 0)
+function readAnchor(): Anchor | null {
+    if (window.scrollY <= 0)
         return null;
-    const box = scroller.getBoundingClientRect();
+    const top = viewTop();
+    const height = window.innerHeight - top;
     const rects = blocks().map((el) => el.getBoundingClientRect());
-    let index = rects.findIndex((r) => r.top >= box.top && r.top < box.top + box.height / 2);
+    let index = rects.findIndex((r) => r.top >= top && r.top < top + height / 2);
     if (index < 0)
-        index = rects.findIndex((r) => r.bottom > box.top + 8);
-    return index < 0 ? null : { index, offset: rects[index].top - box.top };
+        index = rects.findIndex((r) => r.bottom > top + 8);
+    return index < 0 ? null : { index, offset: rects[index].top - top };
 }
-function restoreAnchor(scroller: HTMLElement, anchor: Anchor): void {
+function restoreAnchor(anchor: Anchor): void {
     const el = blocks()[anchor.index];
     if (el)
-        scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+        window.scrollBy({ top: el.getBoundingClientRect().top - viewTop() - anchor.offset, behavior: "instant" });
 }
 /** A copy of the article that is on screen now. It stays in place over the
  *  next page for the moment the old text needs to go out. */
@@ -62,7 +69,7 @@ function makeGhost(): { el: HTMLElement; rect: DOMRect } | null {
 }
 /** Cascade: the old text goes out fast, then the new blocks in view come in
  *  one by one from the top. Blocks out of view do not animate. */
-function cascade(ghost: { el: HTMLElement; rect: DOMRect } | null, scroller: HTMLElement | null): void {
+function cascade(ghost: { el: HTMLElement; rect: DOMRect } | null): void {
     const next = article();
     if (!next) {
         // a list page: no long text to hold in place, a short fade is enough
@@ -81,7 +88,7 @@ function cascade(ghost: { el: HTMLElement; rect: DOMRect } | null, scroller: HTM
     if (reduce)
         animations.push(next.animate({ opacity: [0, 1] }, { duration: 200, easing: "ease" }));
     else {
-        const top = scroller?.getBoundingClientRect().top ?? 0;
+        const top = viewTop();
         const visible = [...next.querySelectorAll<HTMLElement>(LEAVES)].filter((el) => {
             const r = el.getBoundingClientRect();
             return r.bottom > top && r.top < window.innerHeight;
@@ -106,9 +113,8 @@ function switchLanguage(router: ReturnType<typeof useRouter>, pathname: string, 
         return;
     clearTimeout(guard);
     document.querySelectorAll(".lang-ghost").forEach((n) => n.remove());
-    const scroller = document.getElementById("scroll-root");
     const html = document.documentElement;
-    const anchor = scroller ? readAnchor(scroller) : null;
+    const anchor = readAnchor();
     const ghost = makeGhost();
     // read by ScrollReset: do not jump to the top
     html.dataset.langSwitch = "";
@@ -117,9 +123,9 @@ function switchLanguage(router: ReturnType<typeof useRouter>, pathname: string, 
     guard = setTimeout(() => { onArrive = null; done(); }, 3000);
     onArrive = () => {
         clearTimeout(guard);
-        if (scroller && anchor)
-            restoreAnchor(scroller, anchor);
-        cascade(ghost, scroller);
+        if (anchor)
+            restoreAnchor(anchor);
+        cascade(ghost);
         // ScrollReset reads the flag in a later effect; keep it until the text is in
         setTimeout(done, 600);
     };

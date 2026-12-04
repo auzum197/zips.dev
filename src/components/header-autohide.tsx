@@ -1,10 +1,10 @@
 "use client";
 import { useEffect } from "react";
 /**
- * Phone header behaviour. The header is absolutely positioned over #scroll-root
+ * Phone header behaviour. The header is fixed over the page
  * below 48rem (globals.css); this hides it while reading downwards and brings
  * it back on the first upward scroll, at the top, or when the viewport widens.
- * It also publishes the header's height as --header-h so the scroller can
+ * It also publishes the header's height as --header-h so the page can
  * reserve exactly that much space (zen mode uses it on every width).
  */
 const THRESHOLD = 12; // px of travel in one direction before toggling
@@ -12,14 +12,13 @@ const PHONE = "(width < 48rem)";
 export default function HeaderAutohide() {
     useEffect(() => {
         const header = document.getElementById("site-header");
-        const scroller = document.getElementById("scroll-root");
-        if (!header || !scroller)
+        if (!header)
             return;
         const root = document.documentElement;
         const mq = window.matchMedia(PHONE);
         const ro = new ResizeObserver(() => root.style.setProperty("--header-h", `${header.offsetHeight}px`));
         ro.observe(header);
-        let last = scroller.scrollTop;
+        let last = window.scrollY;
         let acc = 0;
         let hidden = false;
         let holdUntil = 0;
@@ -34,7 +33,7 @@ export default function HeaderAutohide() {
                 set(false);
                 return;
             }
-            const y = scroller.scrollTop;
+            const y = window.scrollY;
             const dy = y - last;
             last = y;
             if (y <= 0) {
@@ -65,12 +64,12 @@ export default function HeaderAutohide() {
             if (!mq.matches)
                 set(false);
         };
-        scroller.addEventListener("scroll", onScroll, { passive: true });
+        window.addEventListener("scroll", onScroll, { passive: true });
         window.addEventListener("hashchange", onHash);
         mq.addEventListener("change", onMq);
         return () => {
             ro.disconnect();
-            scroller.removeEventListener("scroll", onScroll);
+            window.removeEventListener("scroll", onScroll);
             window.removeEventListener("hashchange", onHash);
             mq.removeEventListener("change", onMq);
             root.style.removeProperty("--header-h");
