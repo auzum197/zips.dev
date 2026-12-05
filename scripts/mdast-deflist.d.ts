@@ -1,4 +1,4 @@
-// Custom mdast node types produced by scripts/sync.mts's remarkZipDeflists
+// Custom mdast node types produced by scripts/render.mts's remarkZipDeflists
 // plugin, which lifts ZIP definition-list syntax (": term" / ": description")
 // into a definitionList tree before mdast-util-to-hast runs the matching
 // custom handlers.

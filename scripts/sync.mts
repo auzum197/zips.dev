@@ -3,33 +3,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import remarkRehype from "remark-rehype";
-import rehypeRaw from "rehype-raw";
-import rehypeSlug from "rehype-slug";
-import rehypeShiki from "@shikijs/rehype";
-import rehypeStringify from "rehype-stringify";
-import temml from "temml";
-import { fromHtml } from "hast-util-from-html";
-import { visit } from "unist-util-visit";
 import yaml from "js-yaml";
-import type { ElementContent, Root as HastRoot } from "hast";
-import type {
-    Paragraph,
-    PhrasingContent,
-    Root as MdastRoot,
-    RootContent as MdastContent,
-} from "mdast";
-import type { Transformer } from "unified";
-import { rewriteLinks, upstreamRefs, type LinkContext } from "./links.mjs";
+import { upstreamRefs, type LinkContext } from "./links.mjs";
 import { splitDiff } from "./patches.mjs";
-
-/** Metadata header values: a scalar or a repeated key collected into a list. */
-type MetaValue = string | string[];
-type Meta = Record<string, MetaValue>;
+import { RenderError, extractHeadings, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "./render.mjs";
+import { docutilsRst, docutilsVersion } from "./render-docutils.mjs";
 
 const errMessage = (e: unknown): string => String((e as { message?: unknown }).message ?? e);
 
@@ -46,18 +24,6 @@ for (const d of [CONTENT, RENDERED, PUBLIC_API, path.join(PUBLIC_API, "zips"), U
     fs.mkdirSync(d, { recursive: true });
 }
 const git = (args: string[]): string => spawnSync("git", ["-C", VENDOR, ...args], { encoding: "utf8" }).stdout.trim();
-function decodeEntities(s: string): string {
-    return s
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&nbsp;/g, " ");
-}
-function stripTags(s: string): string {
-    return decodeEntities(s.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
-}
 const readJsonSafe = <T,>(p: string): T | null => {
     try {
         return JSON.parse(fs.readFileSync(p, "utf8")) as T;
@@ -81,84 +47,6 @@ function normalizeStatus(raw: MetaValue | undefined, fallback: string): { status
     const single = text.match(/^\[Revision\s+\d+\]\s*([^[\],]+)$/i);
     return { status: single ? single[1].trim() : text, revision };
 }
-function parseHeader(source: string): { meta: Meta | null; body: string } {
-    const lines = source.replace(/\r\n/g, "\n").split("\n");
-    let i = 0;
-    while (i < lines.length && lines[i].trim() === "")
-        i++;
-    /* zcash/zips indents the metadata header (2-space in .rst, 4-space in
-     * .md, wrapped in a leading `::` literal block). Some third-party repos
-     * (e.g. tachyon-zcash/zips) wrap it in a fenced code block at zero
-     * indent instead. Parse that variant the same way; the body then starts
-     * after the closing fence. A document that does not open with a fence,
-     * or whose fence does not begin with a key, parses exactly as before. */
-    const fence = lines[i]?.match(/^(```+|~~~+)\s*$/);
-    let inFence = false;
-    if (fence) {
-        i++;
-        inFence = true;
-    }
-    else {
-        if (lines[i] !== undefined && lines[i].trim() === "::")
-            i++;
-        while (i < lines.length && lines[i].trim() === "")
-            i++;
-    }
-    const keyRe = inFence
-        ? /^(\s*)([A-Za-z][A-Za-z0-9-]*):(?:\s(.*))?$/
-        : /^(\s+)([A-Za-z][A-Za-z0-9-]*):(?:\s(.*))?$/;
-    const first = lines[i]?.match(keyRe);
-    if (!first)
-        return { meta: null, body: source };
-    const baseIndent = first[1].length;
-    const scalars: Record<string, string> = {};
-    const lists: Record<string, string[]> = {};
-    const multi: Record<string, string[]> = {};
-    while (i < lines.length) {
-        const line = lines[i];
-        if (line.trim() === "") {
-            const next = lines[i + 1] ?? "";
-            const m = next.match(/^(\s+)\S/);
-            if (!m || m[1].length <= baseIndent)
-                break;
-            i++;
-            continue;
-        }
-        if (line.trim() !== "" && line.length - line.trimStart().length < baseIndent)
-            break;
-        const m = line.match(keyRe);
-        if (m && m[1].length === baseIndent) {
-            const key = m[2].toLowerCase().replace(/-/g, "_");
-            const val = (m[3] ?? "").trim();
-            if (val === "")
-                multi[key] = [];
-            else if (key in multi)
-                multi[key].push(val);
-            else {
-                scalars[key] = val;
-                if (!Object.prototype.hasOwnProperty.call(scalars, key))
-                    lists[key] = [val];
-            }
-        }
-        else if (/^\s+\S/.test(line)) {
-            const keys = Object.keys(multi);
-            const last = keys[keys.length - 1];
-            if (last)
-                multi[last].push(line.trim());
-        }
-        else
-            break;
-        i++;
-    }
-    let body = lines.slice(i).join("\n").replace(/^\s*\n+/, "");
-    if (inFence && /^(```+|~~~+)\s*$/.test(lines[i] ?? ""))
-        body = lines.slice(i + 1).join("\n").replace(/^\s*\n+/, "");
-    const meta: Meta = { ...scalars };
-    for (const [k, v] of Object.entries(multi)) {
-        meta[k] = v.length === 1 ? v[0] : v;
-    }
-    return { meta, body };
-}
 function parseAuthors(v: MetaValue | undefined): string[] {
     if (!v)
         return [];
@@ -167,42 +55,6 @@ function parseAuthors(v: MetaValue | undefined): string[] {
 /** The scalar value of a metadata field (the first of a repeated key). */
 const one = (v: MetaValue | undefined): string => (Array.isArray(v) ? v[0] ?? "" : v ?? "");
 
-interface Heading {
-    level: number;
-    id: string;
-    text: string;
-}
-function extractHeadings(html: string): Heading[] {
-    const out: Heading[] = [];
-    const clean = html.replace(/<a class="hanchor"[\s\S]*?<\/a>/g, "");
-    const re = /<h([1-4])((?:[^>"]|"[^"]*")*)\bid="([^"]+)"([^>]*)>([\s\S]*?)<\/h\1>/g;
-    let m;
-    while ((m = re.exec(clean))) {
-        out.push({ level: Number(m[1]), id: m[3], text: stripTags(m[5]) });
-    }
-    return out;
-}
-function wrapMath(html: string): string {
-    const parts = html.split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi);
-    return parts
-        .map((part, i) => {
-        if (i % 2 === 1)
-            return part;
-        return part.replace(/\$([^$\n]{1,120}?)\$/g, (full, inner) => {
-            if (!/[\^_\\{}]/.test(inner) && !MATHISH.test(inner))
-                return full;
-            return `<code class="math-src">$${inner}$</code>`;
-        });
-    })
-        .join("");
-}
-function injectHeadingAnchors(html: string): string {
-    return html.replace(/<h([1-4])((?:[^>"]|"[^"]*")*\bid="([^"]+)"(?:[^>"]|"[^"]*")*)>/g, (full, level, attrs, id) => `<h${level}${attrs}><a class="hanchor" href="#${id}" aria-hidden="true" tabindex="-1">#</a>`);
-}
-function wordCount(html: string): number {
-    const text = stripTags(html);
-    return text ? text.split(/\s+/).length : 0;
-}
 const commit = git(["rev-parse", "HEAD"]);
 const commitShort = commit.slice(0, 10);
 const syncedAt = new Date().toISOString();
@@ -262,207 +114,6 @@ const watchedPulls: WatchedPull[] = (loadYaml<SourcesFile>("sources.yaml").pulls
 if (watchedPulls.length > 0)
     console.log(`sync: watching ${watchedPulls.length} external PR(s): ${watchedPulls.map((p) => `${p.repo}#${p.number}`).join(", ")}`);
 const crossrefFor = (slug: string): unknown => crossrefsYaml.zips?.[slug] ?? crossrefsYaml.zips?.[String(Number((slug.match(/(\d+)/) ?? [])[1] ?? ""))] ?? null;
-function mathToHast(node: { type: string; value?: unknown }): ElementContent {
-    const tex = String(node.value ?? "");
-    try {
-        return fromHtml(temml.renderToString(tex, { displayMode: node.type === "math" }), {
-            fragment: true,
-        }).children[0] as ElementContent;
-    }
-    catch {
-        return {
-            type: "element",
-            tagName: "code",
-            properties: { className: ["math-src"] },
-            children: [{ type: "text", value: `$${tex}$` }],
-        };
-    }
-}
-function rehypeHeadingAnchorLabels(): Transformer<HastRoot> {
-    return (tree) => {
-        visit(tree, "element", (node) => {
-            if (!/^h[1-6]$/.test(node.tagName))
-                return;
-            const last = node.children[node.children.length - 1];
-            if (!last || last.type !== "text")
-                return;
-            const m = last.value.match(/\s*\[([a-z0-9][a-z0-9-]*)\]\s*$/);
-            if (!m)
-                return;
-            last.value = last.value.slice(0, m.index).trimEnd();
-            node.properties.id = m[1];
-        });
-    };
-}
-function splitTightDeflist(node: Paragraph): [MdastContent, MdastContent] | null {
-    for (let ci = 0; ci < node.children.length; ci++) {
-        const child = node.children[ci];
-        if (child.type !== "text")
-            continue;
-        const m = child.value.match(/\n(?=:\s+\S)/);
-        if (!m)
-            continue;
-        const before = child.value.slice(0, m.index);
-        const after = child.value.slice((m.index ?? 0) + 1).replace(/^:\s+/, "");
-        if (ci === 0 && !before.trim())
-            continue;
-        const termChildren: PhrasingContent[] = [
-            ...node.children.slice(0, ci),
-            { type: "text", value: before.replace(/\n$/, "") },
-        ];
-        const descChildren: PhrasingContent[] = [
-            { type: "text", value: after },
-            ...node.children.slice(ci + 1),
-        ];
-        const term: MdastContent = {
-            type: "definitionTerm",
-            children: termChildren.filter((c) => c.type !== "text" || c.value !== ""),
-        };
-        const desc: MdastContent = {
-            type: "definitionDescription",
-            children: descChildren,
-        };
-        return [term, desc];
-    }
-    return null;
-}
-function remarkZipDeflists(): Transformer<MdastRoot> {
-    return (tree) => {
-        const out: MdastContent[] = [];
-        for (const node of tree.children) {
-            const first = node.type === "paragraph" ? node.children[0] : null;
-            if (first?.type === "text" &&
-                /^:\s+\S/.test(first.value) &&
-                out.length > 0 &&
-                out[out.length - 1].type === "paragraph") {
-                first.value = first.value.replace(/^:\s+/, "");
-                // Reaching here implies `node` is the paragraph that owns `first`.
-                out.push({ type: "definitionTerm", children: (out.pop() as Paragraph).children }, { type: "definitionDescription", children: (node as Paragraph).children });
-                continue;
-            }
-            if (node.type === "paragraph") {
-                const pair = splitTightDeflist(node);
-                if (pair) {
-                    out.push(...pair);
-                    continue;
-                }
-            }
-            out.push(node);
-        }
-        const wrapped: MdastContent[] = [];
-        for (const node of out) {
-            const isDef = node.type === "definitionTerm" || node.type === "definitionDescription";
-            const last = wrapped[wrapped.length - 1];
-            if (isDef && last?.type === "definitionList")
-                last.children.push(node);
-            else if (isDef)
-                wrapped.push({ type: "definitionList", children: [node] });
-            else
-                wrapped.push(node);
-        }
-        tree.children = wrapped;
-    };
-}
-const mdProcessor = unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkZipDeflists)
-    .use(remarkMath)
-    .use(remarkRehype, {
-    allowDangerousHtml: true,
-    handlers: {
-        math: (_state, node) => mathToHast(node),
-        inlineMath: (_state, node) => mathToHast(node),
-        definitionList: (state, node) => ({
-            type: "element",
-            tagName: "dl",
-            properties: {},
-            children: state.all(node),
-        }),
-        definitionTerm: (state, node) => ({
-            type: "element",
-            tagName: "dt",
-            properties: {},
-            children: state.all(node),
-        }),
-        definitionDescription: (state, node) => ({
-            type: "element",
-            tagName: "dd",
-            properties: {},
-            children: state.all(node),
-        }),
-    },
-})
-    .use(rehypeRaw)
-    .use(rehypeHeadingAnchorLabels)
-    .use(rehypeSlug)
-    .use(rehypeShiki, {
-    themes: { light: "github-light-high-contrast", dark: "github-dark-high-contrast" },
-    defaultColor: false,
-})
-    .use(rehypeStringify);
-async function renderMd(body: string): Promise<string> {
-    const file = await mdProcessor.process(normalizeMathFences(body));
-    return String(file);
-}
-function normalizeMathFences(md: string): string {
-    const lines = md.split("\n");
-    const out: string[] = [];
-    let inCode = false;
-    let inMath = false;
-    for (const line of lines) {
-        if (/^\s*(```|~~~)/.test(line)) {
-            inCode = !inCode;
-            out.push(line);
-            continue;
-        }
-        if (inCode) {
-            out.push(line);
-            continue;
-        }
-        if (inMath) {
-            const m = line.match(/^(.*?)\$\$\s*$/);
-            if (m) {
-                if (m[1].length)
-                    out.push(m[1]);
-                out.push("$$");
-                inMath = false;
-            }
-            else {
-                out.push(line);
-            }
-            continue;
-        }
-        if (/^\$\$/.test(line)) {
-            if (!/\$\$\s*$/.test(line.slice(2)))
-                inMath = true;
-            out.push(line);
-            continue;
-        }
-        out.push(line);
-    }
-    return out.join("\n");
-}
-const MATHISH = /^[a-z0-9]$|^[a-z0-9]\s*[-+*/=<>]\s*[a-z0-9]$/i;
-function preprocessRstMath(body: string): string {
-    return body.replace(/\$([^$\n]{1,120}?)\$/g, (full, inner) => {
-        if (!/[\^_\\{}]/.test(inner) && !MATHISH.test(inner))
-            return full;
-        return ":math:`" + inner + "`";
-    });
-}
-function renderRst(body: string, slug: string): string | null {
-    const res = spawnSync("python3", [path.join(ROOT, "scripts", "rst2fragment.py")], {
-        input: preprocessRstMath(body),
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-    });
-    if (res.status !== 0) {
-        console.warn(`sync: rst render failed for ${slug}: ${res.stderr.slice(0, 400)}`);
-        return null;
-    }
-    return res.stdout;
-}
 const files = fs
     .readdirSync(ZIPS_DIR)
     .filter((f) => /\.(md|rst)$/i.test(f))
@@ -495,11 +146,26 @@ if (fs.existsSync(IMAGES_DIR)) {
  *  Without this, a machine without docutils turns every RST ZIP into an error
  *  stub and overwrites the committed snapshots. */
 function preflightRst(): void {
-    const res = spawnSync("python3", ["-c", "import docutils, sys; print(docutils.__version__)"], { encoding: "utf8" });
-    if (res.status !== 0) {
-        throw new Error(`sync: the RST renderer is unavailable (python3 with docutils is required; run \`pip install docutils\`). ${(res.stderr || res.error?.message || "").trim().slice(0, 200)}`);
+    let version: string;
+    try {
+        version = docutilsVersion();
     }
-    console.log(`sync: docutils ${res.stdout.trim()}`);
+    catch (e) {
+        throw new Error(`sync: the RST renderer is unavailable (python3 with docutils is required; run \`pip install docutils\`). ${errMessage(e)}`);
+    }
+    console.log(`sync: docutils ${version}`);
+}
+/** Render one document. Null if the reStructuredText conversion failed. */
+async function render(source: string, format: "md" | "rst", links: LinkContext, slug: string): Promise<RenderedDocument | null> {
+    try {
+        return await renderDocument(source, { format, links, rst: docutilsRst });
+    }
+    catch (e) {
+        if (!(e instanceof RenderError))
+            throw e;
+        console.warn(`sync: rst render failed for ${slug}: ${e.message}`);
+        return null;
+    }
 }
 /** Set SYNC_ALLOW_RENDER_FAILURES=1 to keep going when individual documents
  *  fail to render; they are then published as error stubs linking upstream. */
@@ -656,7 +322,7 @@ async function main(): Promise<void> {
         const slug = filename.replace(/\.(md|rst)$/i, "");
         const format: "md" | "rst" = /\.md$/i.test(filename) ? "md" : "rst";
         const raw = fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8");
-        const { meta: hdr, body } = parseHeader(raw);
+        const { meta: hdr } = parseHeader(raw);
         const numberMatch = String(hdr?.zip ?? "").match(/^\d+$/);
         const number = numberMatch ? parseInt(numberMatch[0], 10) : null;
         const { status, revision } = normalizeStatus(hdr?.status, "Unknown");
@@ -672,10 +338,10 @@ async function main(): Promise<void> {
             docsCacheHits++;
         }
         else {
-            const html0 = await (format === "md" ? renderMd(body) : Promise.resolve(renderRst(body, slug)));
-            html = html0 === null ? `<p class="render-error">This document could not be rendered (RST conversion failed). <a href="https://github.com/${REPO}/blob/${commit}/zips/${filename}">Read the source on GitHub.</a></p>` : injectHeadingAnchors(wrapMath(rewriteLinks(html0, linkContext)));
-            renderedOk = html0 !== null;
-            if (html0 === null)
+            const doc = await render(raw, format, linkContext, slug);
+            html = doc === null ? `<p class="render-error">This document could not be rendered (RST conversion failed). <a href="https://github.com/${REPO}/blob/${commit}/zips/${filename}">Read the source on GitHub.</a></p>` : doc.html;
+            renderedOk = doc !== null;
+            if (doc === null)
                 failures.push(filename);
             // Only re-rendered documents are written back; cache hits keep
             // the file already on disk.
@@ -1113,17 +779,16 @@ async function main(): Promise<void> {
             throw new Error("file content unavailable");
         if (raw.length > 1500000)
             throw new Error("too large");
-        const { meta: hdr, body } = parseHeader(raw);
-        const html0 = format === "md" ? await renderMd(body) : renderRst(body, `pr-${fileKey}-${slug}`);
-        if (html0 === null)
+        const doc = await render(raw, format, previewLinks(pr, state.headSha), `pr-${fileKey}-${slug}`);
+        if (doc === null)
             throw new Error("render failed");
-        const html = injectHeadingAnchors(wrapMath(rewriteLinks(html0, previewLinks(pr, state.headSha))));
+        const { meta: hdr, html, headings } = doc;
         const entry: PreviewEntry = {
             filename: docFile.filename,
             slug,
             title: one(hdr?.title ?? pr.title).trim(),
             status: normalizeStatus(hdr?.status, "Draft").status,
-            headings: extractHeadings(html),
+            headings,
             format,
         };
         fs.writeFileSync(htmlPath, html);
