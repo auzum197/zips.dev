@@ -72,7 +72,7 @@ Upstream is vendored read-only in `vendor/zips/` (shallow clone). Re-run `npm ru
 | Search     | Pagefind (static, no server)                     |
 | Curated data | YAML in this repo                              |
 
-Client JS is limited to: index filters, ToC scroll-spy, zen-mode + theme toggles, the search box, and the matrix filter. Everything else is server-rendered HTML.
+Client JS is limited to: index filters, ToC scroll-spy, zen-mode + theme toggles, the search box, the matrix filter, and the draft preview at `/preview/`, which renders a local Markdown file in the browser. Everything else is server-rendered HTML.
 
 ## Deployment
 

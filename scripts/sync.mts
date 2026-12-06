@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
-import { upstreamRefs, type LinkContext } from "./links.mjs";
+import { upstreamRefs, type LinkContext } from "../src/lib/links";
 import { splitDiff } from "./patches.mjs";
-import { RenderError, extractHeadings, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "./render.mjs";
+import { RenderError, documentFields, extractHeadings, normalizeStatus, one, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "../src/lib/render";
 import { docutilsRst, docutilsVersion } from "./render-docutils.mjs";
+import { shikiAll } from "./render-shiki.mjs";
 
 const errMessage = (e: unknown): string => String((e as { message?: unknown }).message ?? e);
 
@@ -32,29 +33,6 @@ const readJsonSafe = <T,>(p: string): T | null => {
         return null;
     }
 };
-/* A ZIP header "Status:" is either a plain status ("Final"), one revision
-   ("[Revision 1] Final"), or a list of per-revision statuses
-   ("[Revision 0: Canopy, Revision 1: NU6] Final, [Revision 2: NU7] Proposed").
-   Unwrap only the one-revision form. Keep a list verbatim, so the site can
-   show one badge per entry (src/lib/zip-status.ts). `revision` is the highest
-   revision the header names, or null if it names none. */
-function normalizeStatus(raw: MetaValue | undefined, fallback: string): { status: string; revision: number | null } {
-    const text = String(raw ?? "").trim();
-    if (!text)
-        return { status: fallback, revision: null };
-    const revs = [...text.matchAll(/Revision\s+(\d+)/gi)].map((m) => Number(m[1]));
-    const revision = revs.length > 0 ? Math.max(...revs) : null;
-    const single = text.match(/^\[Revision\s+\d+\]\s*([^[\],]+)$/i);
-    return { status: single ? single[1].trim() : text, revision };
-}
-function parseAuthors(v: MetaValue | undefined): string[] {
-    if (!v)
-        return [];
-    return (Array.isArray(v) ? v : String(v).split(/\n/)).map((s) => s.trim()).filter(Boolean);
-}
-/** The scalar value of a metadata field (the first of a repeated key). */
-const one = (v: MetaValue | undefined): string => (Array.isArray(v) ? v[0] ?? "" : v ?? "");
-
 const commit = git(["rev-parse", "HEAD"]);
 const commitShort = commit.slice(0, 10);
 const syncedAt = new Date().toISOString();
@@ -158,7 +136,7 @@ function preflightRst(): void {
 /** Render one document. Null if the reStructuredText conversion failed. */
 async function render(source: string, format: "md" | "rst", links: LinkContext, slug: string): Promise<RenderedDocument | null> {
     try {
-        return await renderDocument(source, { format, links, rst: docutilsRst });
+        return await renderDocument(source, { format, links, rst: docutilsRst, highlight: shikiAll });
     }
     catch (e) {
         if (!(e instanceof RenderError))
@@ -323,9 +301,7 @@ async function main(): Promise<void> {
         const format: "md" | "rst" = /\.md$/i.test(filename) ? "md" : "rst";
         const raw = fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8");
         const { meta: hdr } = parseHeader(raw);
-        const numberMatch = String(hdr?.zip ?? "").match(/^\d+$/);
-        const number = numberMatch ? parseInt(numberMatch[0], 10) : null;
-        const { status, revision } = normalizeStatus(hdr?.status, "Unknown");
+        const { number, ...fields } = documentFields(hdr, slug);
         const sha = shaFor(filename);
         docsCache[filename] = { sha };
         const htmlPath = path.join(RENDERED, `${slug}.html`);
@@ -366,17 +342,7 @@ async function main(): Promise<void> {
             kind: number === null ? "draft" : "zip",
             filename,
             format,
-            title: one(hdr?.title ?? slug).trim(),
-            abstract: one(hdr?.abstract ?? "").replace(/\s+/g, " ").trim(),
-            status,
-            revision,
-            owners: parseAuthors(hdr?.owners),
-            credits: parseAuthors(hdr?.credits),
-            originalAuthors: parseAuthors(hdr?.original_authors),
-            category: one(hdr?.category ?? "Unknown").trim(),
-            created: /^\d{4}-\d{2}-\d{2}$/.test(String(hdr?.created ?? "")) ? one(hdr?.created) : null,
-            license: one(hdr?.license ?? "Unknown").trim(),
-            discussionsTo: typeof hdr?.discussions_to === "string" ? hdr.discussions_to.replace(/[<>]/g, "").trim() : null,
+            ...fields,
             pullRequests,
             upstreamPath: `zips/${filename}`,
             upstreamUrl: `${COMMIT_BASE}/blob/${commit}/zips/${filename}`,

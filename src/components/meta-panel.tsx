@@ -1,5 +1,5 @@
 import Link from "@/i18n/link";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useLabels } from "@/i18n/labels";
 import PanelSection from "@/components/panel-section";
 import AuthorList from "@/components/author-list";
@@ -8,7 +8,7 @@ import StatusBadge from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { isRevisionList } from "@/lib/zip-status";
 import { badgeVariants } from "@/components/ui/badge-variants";
-import { localTitle, prPreviewHref } from "@/lib/data";
+import { prPreviewHref } from "@/lib/pr-links";
 import type { Crossrefs, PrMeta, Upgrade, UpstreamMeta, ZipMeta, } from "@/lib/types";
 import { statusGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -18,12 +18,14 @@ export default function MetaPanel({ zip, prs, upgrades, crossrefs, related, comm
     prs: PrMeta[];
     upgrades?: Upgrade[];
     crossrefs: Crossrefs | null;
+    /** Each with its title in the language of the page. */
     related?: (ZipMeta | undefined)[];
-    commit: UpstreamMeta;
+    /** The upstream commit of the document. A document that is not from
+     *  upstream has none, and the panel then shows no source link. */
+    commit?: UpstreamMeta;
     className?: string;
 }) {
     const t = useTranslations("Panel");
-    const locale = useLocale();
     const label = useLabels();
     const discussion = zip.discussionsTo?.startsWith("http") ? zip.discussionsTo : null;
     const existing = (related ?? []).filter((r): r is ZipMeta => r !== undefined);
@@ -79,7 +81,7 @@ export default function MetaPanel({ zip, prs, upgrades, crossrefs, related, comm
                   <Link href={href} className="hover:text-accent hover:underline">
                     {label}
                   </Link>{" "}
-                  <span className="text-xs text-faint">{localTitle(rel, locale)}</span>
+                  <span className="text-xs text-faint">{rel.title}</span>
                 </li>);
         })}
           </ul>
@@ -108,20 +110,20 @@ export default function MetaPanel({ zip, prs, upgrades, crossrefs, related, comm
           </ul>
         </PanelSection>)}
 
-      <PanelSection title={t("source")}>
+      {(commit || discussion) && (<PanelSection title={t("source")}>
         <ul className="space-y-0.5">
-          <li className="min-w-0">
+          {commit && (<li className="min-w-0">
             <a href={zip.upstreamUrl} className="hover:text-accent hover:underline">
               {zip.filename}
             </a>{" "}
             <span className="text-xs text-faint">{t("pinned", { sha: commit.commitShort })}</span>
-          </li>
+          </li>)}
           {discussion && (<li>
               <a href={discussion} className="hover:text-accent hover:underline">
                 {t("discussion")}
               </a>
             </li>)}
         </ul>
-      </PanelSection>
+      </PanelSection>)}
     </aside>);
 }
