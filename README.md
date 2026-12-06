@@ -19,7 +19,7 @@ vendor/zips (shallow clone)          data/*.yaml (curated)
 ```
 
 - **Parsing** — ZIP metadata headers are indentation-based `Key: Value` blocks (2-space indent in `.rst`, 4-space in `.md`, wrapped in a leading `::` literal block for rst). Some third-party repos instead wrap the header in a fenced code block at zero indent — handled too. The sync handles all variants plus multi-line values (`Owners`, `Credits`, `Original-Authors`).
-- **Rendering** — markdown via `remark` + GFM + Shiki (dual light/dark themes); RST via `docutils` (`scripts/rst2fragment.py`, class-based Pygments, section ids moved onto headings for the ToC). rst is the *dominant* format upstream (100 of 125 ZIPs).
+- **Rendering** — markdown via `remark` + GFM + Shiki (dual light/dark themes); RST via `docutils` (`scripts/rst2fragment.py`, class-based Pygments, section ids moved onto headings for the ToC). The draft preview page runs the same `rst2fragment.py` with the same docutils version (`scripts/requirements.txt`) in the browser, in [Pyodide](https://pyodide.org) (`src/lib/rst.ts`, `scripts/build-rst.mts`), so a draft gets the page that the sync makes. rst is the *dominant* format upstream (100 of 125 ZIPs).
 - **PRs** — fetched from the GitHub API at sync time only (never per-visitor), mapped to ZIPs by: explicit `Pull-Request:` header claims (strongest), title/body/branch heuristics, and changed-file paths. Inline diffs are cached where the changed-file set is small. Set `GITHUB_TOKEN` for full coverage (60 req/hr unauthenticated caps file fetching).
 - **External sources** — watched third-party PRs are curated per-PR in `data/sources.yaml` (e.g. `tachyon-zcash/zips#5` for the NuTachyon draft ZIPs). Each pinned PR is fetched and rendered through the same pipeline but namespaced under `/external/<id>/<number>/` with explicit provenance; nothing outside the pinned entries is tracked, and they never mix into the canonical ZIP set, the drafts index, or the primary `/prs/` listing.
 - **Curated layer** — `data/upgrades.yaml`, `data/implementations.yaml`, `data/crossrefs.yaml`, `data/sources.yaml`. Best-effort seeds; fix via PR.
@@ -36,6 +36,8 @@ pnpm build       # sync + next build + pagefind → out/
 pnpm start       # preview the static export (pnpm dlx serve out)
 pnpm storybook   # component workbench at http://localhost:6006
 pnpm build:wasm  # wasm/ (Rust) → public/iroh/: the iroh node of the share link; without it the site builds, and a share fails
+pnpm build:rst   # Pyodide + docutils → public/rst/: the reStructuredText converter of the draft preview; without it the site builds, and the preview refuses .rst files
+pnpm test:rst    # that converter against content/rendered, for every published .rst document (needs vendor/zips at the synced commit)
 pnpm test:e2e http://localhost:3000   # share link between two browsers; needs the network
 ```
 
@@ -76,7 +78,7 @@ Upstream is vendored read-only in `vendor/zips/` (shallow clone). Re-run `npm ru
 | Search     | Pagefind (static, no server)                     |
 | Curated data | YAML in this repo                              |
 
-Client JS is limited to: index filters, ToC scroll-spy, zen-mode + theme toggles, the search box, the matrix filter, and the draft preview at `/preview/`. It renders a local Markdown file in the browser, keeps the reader's drafts in the browser (IndexedDB, listed at `/preview/files/`), and can share a draft with a link to `/shared/`: the browser of the sharer serves the file to the browser of the receiver with [iroh](https://iroh.computer), compiled to WebAssembly from `wasm/` (`pnpm build:wasm`, see `scripts/build-wasm.sh` and `src/lib/share.ts`). Everything else is server-rendered HTML.
+Client JS is limited to: index filters, ToC scroll-spy, zen-mode + theme toggles, the search box, the matrix filter, and the draft preview at `/preview/`. It renders a local Markdown or reStructuredText file in the browser, keeps the reader's drafts in the browser (IndexedDB, listed at `/preview/files/`), and can share a draft with a link to `/shared/`: the browser of the sharer serves the file to the browser of the receiver with [iroh](https://iroh.computer), compiled to WebAssembly from `wasm/` (`pnpm build:wasm`, see `scripts/build-wasm.sh` and `src/lib/share.ts`). Everything else is server-rendered HTML.
 
 ## Deployment
 

@@ -1,4 +1,4 @@
-import { isMarkdown } from "./draft";
+import { draftType, isDraft } from "./draft";
 import { loadNodeKey, saveNodeKey } from "./drafts-store";
 import type { SendNode } from "./iroh/zipreader_iroh";
 
@@ -39,7 +39,7 @@ export function shareLink(page: string, ticket: string): string {
 }
 
 export function pickFile(listing: RemoteListing): RemoteFile {
-    const file = listing.files.find((f) => isMarkdown(f.name));
+    const file = listing.files.find((f) => isDraft(f.name));
     if (!file)
         throw new ShareError("unsupported");
     if (listing.totalSize > MAX_SHARE_BYTES)
@@ -144,7 +144,7 @@ export async function receiveFile(ticket: string): Promise<File> {
         await withTimeout(node.download(ticket, () => { }), TRANSFER_TIMEOUT_MS);
         const parts: BlobPart[] = [];
         await node.read_file(file.hash, (chunk: Uint8Array<ArrayBuffer>) => parts.push(chunk));
-        return new File(parts, baseName(file.name), { type: "text/markdown" });
+        return new File(parts, baseName(file.name), { type: draftType(file.name) });
     }
     catch (e) {
         throw new ShareError("transfer", e);
