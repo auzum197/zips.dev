@@ -17,6 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function DraftsPage() {
     const t = useTranslations("Drafts");
     const tc = useTranslations("Common");
+    const tp = useTranslations("Preview");
     const drafts = [...getDrafts()].sort((a, b) => a.slug.localeCompare(b.slug));
     const sourceLabel = (id: string | null) => (id ? getExternalSource(id)?.label : undefined);
     // Watched third-party draft documents, pinned per-PR in data/sources.yaml.
@@ -28,7 +29,16 @@ export default function DraftsPage() {
         .filter(({ pv }) => !drafts.some((d) => d.slug === pv.slug))
         .sort((a, b) => b.pr.updatedAt.localeCompare(a.pr.updatedAt));
     return (<>
-      <PageHeader title={t("title")}/>
+      <div className="flex items-end justify-between gap-4">
+        <PageHeader title={t("title")}/>
+        <Link href="/preview/" className="group flex h-8 items-center gap-2 rounded-md border border-dashed border-input px-3 text-xs font-medium whitespace-nowrap text-foreground transition-[border-color,background-color,scale] duration-150 hover:border-accent hover:bg-accent-soft hover:no-underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.97]">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-muted-foreground transition-colors duration-150 group-hover:text-accent" aria-hidden>
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          {tp("entry")}
+        </Link>
+      </div>
 
       {externalDrafts.length > 0 && (<section className="mt-10">
           <h2 className="mb-4 text-lg font-semibold tracking-tight">

@@ -25,6 +25,8 @@ function currentHref(pathname: string): string | undefined {
     const section = stripLocale(pathname).split("/")[1];
     if (section === "" || section === "zip")
         return "/";
+    if (section === "preview")
+        return "/drafts/";
     return links.find((l) => l.href === `/${section}/`)?.href;
 }
 export default function SiteNav() {

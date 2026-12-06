@@ -35,6 +35,8 @@ pnpm dev         # search won't work in dev (no pagefind assets); everything els
 pnpm build       # sync + next build + pagefind → out/
 pnpm start       # preview the static export (pnpm dlx serve out)
 pnpm storybook   # component workbench at http://localhost:6006
+pnpm build:wasm  # wasm/ (Rust) → public/iroh/: the iroh node of the share link
+pnpm test:e2e http://localhost:3000   # share link between two browsers; needs the network
 ```
 
 Every component has its own story file next to it (`src/components/*.stories.tsx`, `src/components/ui/*.stories.tsx`). Mock data lives in `src/lib/fixtures.ts`.
@@ -72,7 +74,7 @@ Upstream is vendored read-only in `vendor/zips/` (shallow clone). Re-run `npm ru
 | Search     | Pagefind (static, no server)                     |
 | Curated data | YAML in this repo                              |
 
-Client JS is limited to: index filters, ToC scroll-spy, zen-mode + theme toggles, the search box, the matrix filter, and the draft preview at `/preview/`, which renders a local Markdown file in the browser. Everything else is server-rendered HTML.
+Client JS is limited to: index filters, ToC scroll-spy, zen-mode + theme toggles, the search box, the matrix filter, and the draft preview at `/preview/`. It renders a local Markdown file in the browser, keeps the reader's drafts in the browser (IndexedDB, listed at `/preview/files/`), and can share a draft with a link to `/shared/`: the browser of the sharer serves the file to the browser of the receiver with [iroh](https://iroh.computer), compiled to WebAssembly from `wasm/` (`pnpm build:wasm`, see `scripts/build-wasm.sh` and `src/lib/share.ts`). Everything else is server-rendered HTML.
 
 ## Deployment
 
