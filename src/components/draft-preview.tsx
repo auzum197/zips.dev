@@ -1,30 +1,22 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useRouter } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import DocumentSkeleton from "@/components/document-skeleton";
-import MetaPanel from "@/components/meta-panel";
-import PageHeader from "@/components/page-header";
-import ZipDocument from "@/components/zip-document";
+import PreviewHeader from "@/components/preview-header";
 import { Button } from "@/components/ui/button";
-import { isMarkdown, renderDraft, type Draft, type DraftLinks } from "@/lib/draft";
+import { localizeHref, type Locale } from "@/i18n/config";
+import { isMarkdown, renderDraft, type DraftLinks } from "@/lib/draft";
+import { addDraft, useLocalDrafts } from "@/lib/local-drafts";
 import { cn } from "@/lib/utils";
 const hasFiles = (e: DragEvent): boolean => e.dataTransfer?.types.includes("Files") ?? false;
-/** A local Markdown file as a document page. The reader drops the file
- *  anywhere on the page, pastes it (a copied file, or Markdown text), or
- *  opens it with the link in the text. A new file replaces the one on the
- *  page. The whole window takes the drop, so a file that misses the area is
- *  not opened by the browser in place of the page. Pasted text has no file
- *  name: with no title in its header, it gets the title of this page.
- *
- *  While a file renders, the page shows DocumentSkeleton, but only when the
- *  render is not quick. The document then comes into focus. An error
- *  message comes with a short shake. With "reduce motion", each motion is a
- *  fade. */
 export default function DraftPreview({ links }: {
     links: DraftLinks;
 }) {
     const t = useTranslations("Preview");
-    const [draft, setDraft] = useState<Draft | null>(null);
+    const router = useRouter();
+    const locale = useLocale() as Locale;
+    const drafts = useLocalDrafts();
     const [error, setError] = useState<"unsupported" | "failed" | null>(null);
     const [refused, setRefused] = useState(0);
     const alert = useRef<HTMLParagraphElement>(null);
@@ -56,7 +48,6 @@ export default function DraftPreview({ links }: {
     const open = useCallback(async (file: File) => {
         const id = ++latest.current;
         if (!isMarkdown(file.name)) {
-            setDraft(null);
             setBusy(false);
             setError("unsupported");
             setRefused((n) => n + 1);
@@ -68,20 +59,22 @@ export default function DraftPreview({ links }: {
             const next = await renderDraft(file.name, await file.text(), links);
             if (id !== latest.current)
                 return;
-            setDraft(next);
-            window.scrollTo(0, 0);
+            const saved = await addDraft(file, next);
+            if (id !== latest.current)
+                return;
+            router.push(localizeHref(`/preview/draft/?d=${saved}`, locale));
+            return;
         }
         catch (e) {
             if (id !== latest.current)
                 return;
             console.error(e);
-            setDraft(null);
             setError("failed");
             setRefused((n) => n + 1);
         }
         if (id === latest.current)
             setBusy(false);
-    }, [links]);
+    }, [links, locale, router]);
     useEffect(() => {
         let depth = 0;
         const enter = (e: DragEvent) => {
@@ -135,28 +128,11 @@ export default function DraftPreview({ links }: {
             window.removeEventListener("drop", drop);
         };
     }, [open, t]);
-    const page = useRef<HTMLDivElement>(null);
-    useLayoutEffect(() => {
-        const el = page.current;
-        if (!el || !draft)
-            return;
-        if (matchMedia("(prefers-reduced-motion: reduce)").matches)
-            el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease" });
-        else
-            el.animate([
-                { opacity: 0, filter: "blur(10px)", transform: "scale(1.015)" },
-                { opacity: 1, filter: "blur(0px)", transform: "scale(1)" },
-            ], { duration: 460, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
-    }, [draft]);
-    if (draft)
-        return (<div ref={page} key={latest.current}>
-          <ZipDocument zip={draft.zip} html={draft.html} panel={<MetaPanel zip={draft.zip} prs={[]} crossrefs={null}/>}/>
-        </div>);
     if (busy && slow)
         return <DocumentSkeleton />;
     return (<>
-      <PageHeader title={t("title")}/>
-      <div aria-busy={busy} className={cn("mt-6 flex min-h-[max(16rem,calc(100dvh-var(--header-h,3.25rem)-var(--preview-rest)))] items-center justify-center rounded-lg border border-dashed border-border p-8 transition-[border-color,background-color] duration-150 ease-[ease] [--preview-rest:14.625rem] min-[48rem]:[--preview-rest:12.8125rem]", over && "border-accent bg-accent-soft")}>
+      <PreviewHeader active="new" count={drafts?.length ?? null}/>
+      <div aria-busy={busy} className={cn("mt-6 flex min-h-[max(16rem,calc(100dvh-var(--header-h,3.25rem)-var(--preview-rest)))] items-center justify-center rounded-lg border border-dashed border-border p-8 transition-[border-color,background-color] duration-150 ease-[ease] [--preview-rest:19.875rem] min-[48rem]:[--preview-rest:18.0625rem]", over && "border-accent bg-accent-soft")}>
         <div className="relative text-center">
         <p className="m-0 text-[0.9375rem] text-muted-foreground">
           {t.rich("drop", {
