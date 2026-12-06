@@ -69,9 +69,8 @@ export function ogMetadata(opts: {
         openGraph,
         twitter,
     };
-    const fullTitle = opts.title === SITE ? SITE : `${opts.title} · ${SITE}`;
-    openGraph.title = fitTitle(fullTitle);
-    twitter.title = fitTitle(fullTitle);
+    openGraph.title = fitTitle(opts.title);
+    twitter.title = fitTitle(opts.title);
     if (opts.description !== undefined) {
         meta.description = opts.description;
         openGraph.description = opts.description;
