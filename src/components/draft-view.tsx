@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import ConnectingLink from "@/components/connecting-link";
 import DocumentSkeleton from "@/components/document-skeleton";
 import MetaPanel from "@/components/meta-panel";
 import PreviewSurface from "@/components/preview-surface";
@@ -128,6 +129,6 @@ export default function DraftView({ links, shared = false }: {
     return (<PreviewSurface start={start} name={row?.name ?? draft?.zip.filename ?? ""} enter={shared ? "fade" : "compact"} actions={row && <SharePopover shared={row.shared} busy={row.busy} failed={row.failed} link={row.link} onToggle={(on) => void setShared(row.id, on)}/>}>
       {draft ? (<div ref={page}>
           <ZipDocument zip={draft.zip} html={draft.html} panel={<MetaPanel zip={draft.zip} prs={[]} crossrefs={null}/>}/>
-        </div>) : problem ? (<p role="alert" className="m-0 grid min-h-[60dvh] place-items-center text-[0.9375rem] text-destructive">{t(problem)}</p>) : shared ? (<p role="status" className="m-0 grid min-h-[60dvh] place-items-center text-[0.9375rem] text-muted-foreground">{t("connecting")}</p>) : slow ? <DocumentSkeleton /> : null}
+        </div>) : problem ? (<p role="alert" className="m-0 grid min-h-[60dvh] place-items-center text-[0.9375rem] text-destructive">{t(problem)}</p>) : shared ? (<ConnectingLink label={t("connecting")} className="min-h-[60dvh]"/>) : slow ? <DocumentSkeleton /> : null}
     </PreviewSurface>);
 }
