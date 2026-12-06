@@ -119,11 +119,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 const baseName = (name: string): string => name.split(/[\\/]/).pop() || "draft.md";
 
-export async function shareFile(name: string, file: Blob): Promise<{ ticket: string; root: string; stop: () => void }> {
-    if (file.size > MAX_SHARE_BYTES)
+export async function shareFile(name: string, data: ArrayBuffer): Promise<{ ticket: string; root: string; stop: () => void }> {
+    if (data.byteLength > MAX_SHARE_BYTES)
         throw new Error("the file is too large to share");
     const { iroh, node } = await serveNode();
-    const hash = await node.import_blob(new Uint8Array(await file.arrayBuffer()));
+    const hash = await node.import_blob(new Uint8Array(data));
     const ticket = await withTimeout(node.create_share([baseName(name)], [hash]), CONNECT_TIMEOUT_MS);
     const root = iroh.SendNode.ticket_hash(ticket);
     return { ticket, root, stop: () => node.stop_share(root) };

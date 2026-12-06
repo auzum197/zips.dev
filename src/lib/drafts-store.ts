@@ -4,7 +4,7 @@ export interface DraftRecord {
     title: string;
     saved: number;
     shared: boolean;
-    file: Blob;
+    data: ArrayBuffer;
 }
 
 const DB_NAME = "zipreader-preview";
@@ -38,13 +38,21 @@ async function run<T>(store: string, mode: IDBTransactionMode, op: (store: IDBOb
     });
 }
 
+type Stored = Omit<DraftRecord, "data"> & { data?: ArrayBuffer; file?: Blob };
+
+async function withData(stored: Stored): Promise<DraftRecord> {
+    const { file, ...rest } = stored;
+    return { ...rest, data: stored.data ?? (await file?.arrayBuffer()) ?? new ArrayBuffer(0) };
+}
+
 export async function listDrafts(): Promise<DraftRecord[]> {
-    const all = await run<DraftRecord[]>(DRAFTS, "readonly", (s) => s.getAll());
+    const all = await Promise.all((await run<Stored[]>(DRAFTS, "readonly", (s) => s.getAll())).map(withData));
     return all.sort((a, b) => b.saved - a.saved);
 }
 
-export function getDraft(id: string): Promise<DraftRecord | undefined> {
-    return run<DraftRecord | undefined>(DRAFTS, "readonly", (s) => s.get(id));
+export async function getDraft(id: string): Promise<DraftRecord | undefined> {
+    const stored = await run<Stored | undefined>(DRAFTS, "readonly", (s) => s.get(id));
+    return stored && withData(stored);
 }
 
 export async function putDraft(draft: DraftRecord): Promise<void> {

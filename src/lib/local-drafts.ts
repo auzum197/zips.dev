@@ -49,7 +49,7 @@ async function serve(id: string) {
         const record = await getDraft(id);
         if (!record)
             return;
-        const { ticket, root, stop } = await shareFile(record.name, record.file);
+        const { ticket, root, stop } = await shareFile(record.name, record.data);
         if (!rows?.find((row) => row.id === id)?.shared) {
             stop();
             return;
@@ -97,7 +97,7 @@ export function useLocalDrafts(): LocalDraft[] | null {
 
 export async function addDraft(file: File, draft: Draft): Promise<string> {
     await loadDrafts();
-    const record: DraftRecord = { id: newDraftId(), name: file.name, title: draft.zip.title, saved: Date.now(), shared: false, file };
+    const record: DraftRecord = { id: newDraftId(), name: file.name, title: draft.zip.title, saved: Date.now(), shared: false, data: await file.arrayBuffer() };
     await putDraft(record);
     rendered.set(record.id, draft);
     rows = [toRow(record), ...(rows ?? [])];
