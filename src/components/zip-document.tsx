@@ -10,12 +10,13 @@ const badgesRow = "inline-flex flex-wrap items-center gap-1.5 [&>span]:whitespac
 /** The page of one document: table of contents, title, status, text and
  *  panel. It reads no site data, so it draws a published ZIP (ZipPage) and
  *  a local file (DraftPreview) the same way. */
-export default function ZipDocument({ zip, html, title = zip.title, headings = zip.headings, lang, notice, panel }: {
+export default function ZipDocument({ zip, html, title = zip.title, titlePrefix, headings = zip.headings, lang, notice, panel }: {
     zip: ZipMeta;
     /** The text, as `renderDocument` made it. */
     html: string;
     /** Title and headings of a translation; those of `zip` if not given. */
     title?: string;
+    titlePrefix?: string;
     headings?: ZipHeading[];
     /** Language of the text, if it is not the language of the page. */
     lang?: string;
@@ -31,7 +32,7 @@ export default function ZipDocument({ zip, html, title = zip.title, headings = z
       <article lang={lang} className="mx-auto max-w-[68ch] [--prose-measure:68ch]" data-pagefind-body>
         <header className="mb-8 border-b border-border-subtle pb-4">
           <h1 className="font-display mb-4 text-[clamp(1.75rem,3vw,2.35rem)] leading-[1.2] font-semibold tracking-[-0.02em] [text-wrap:pretty]">
-            {numbered && <>ZIP {zip.number} — </>}{title}
+            {titlePrefix}{numbered && <>ZIP {zip.number} — </>}{title}
           </h1>
           <div className={cn("mt-2.5", badgesRow)}>
             <StatusBadge status={zip.status} group={statusGroup(zip.status)}/>

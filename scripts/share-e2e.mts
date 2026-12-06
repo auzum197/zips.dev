@@ -82,7 +82,7 @@ try {
     await sharer.waitForURL(/\/preview\/draft\/\?d=[0-9a-f]{16}$/);
     const draftUrl = sharer.url();
     const shared = await view(sharer);
-    assert.equal(shared.title, "A shared draft");
+    assert.equal(shared.title, "PREVIEW: A shared draft");
     assert.equal(shared.unsafe, 0);
     assert.equal(shared.pwned, null);
     assert.equal(await sharer.locator("#site-header").isVisible(), false);
@@ -161,7 +161,7 @@ try {
     await row.getByRole("button", { name: "Copy link" }).waitFor({ timeout: 90_000 });
     {
         const { context, page } = await receive(link);
-        assert.equal((await view(page)).title, "A shared draft");
+        assert.equal((await view(page)).title, "PREVIEW: A shared draft");
         await context.close();
     }
     step("the sharer shared it again in the table: the same link works");
