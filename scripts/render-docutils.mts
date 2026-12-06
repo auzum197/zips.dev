@@ -1,9 +1,9 @@
-/* The reStructuredText converter of `render.mts` that runs Python docutils
+/* The reStructuredText converter of `src/lib/render.ts` that runs Python docutils
  * (`rst2fragment.py`). Needs Node and python3; replace this file to convert
  * reStructuredText in another way. */
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { RenderError, type RstRenderer } from "./render.mjs";
+import { RenderError, type RstRenderer } from "../src/lib/render";
 
 const SCRIPT = fileURLToPath(new URL("./rst2fragment.py", import.meta.url));
 

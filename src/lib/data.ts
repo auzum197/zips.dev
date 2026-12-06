@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
+import { prPreviews } from "./pr-links";
 import type { ZipHeading, ZipTranslation } from "./types";
 import type { Crossrefs, ExternalSnapshot, ExternalSource, Implementation, NewProposal, PrMeta, PrPreview, Upgrade, UpstreamMeta, ZipMeta, } from "./types";
+export { prBaseHref, prPreviewHref, prPreviews } from "./pr-links";
 const CONTENT = path.join(process.cwd(), "content");
 const DATA = path.join(process.cwd(), "data");
 function readJson<T>(file: string): T {
@@ -28,6 +30,15 @@ export function getZipBySlug(slug: string): ZipMeta | undefined {
 }
 export function getZipByNumber(n: number): ZipMeta | undefined {
     return getNumberedZips().find((z) => z.number === n);
+}
+/** Where the relative links of a document go (LinkContext in
+ *  src/lib/links.ts), as the sync computes it for the upstream documents:
+ *  the page of each document, and the files in public/upstream. */
+export function getLinkTargets(): { routes: [string, string][]; assets: string[] } {
+    return {
+        routes: getZips().map((z) => [z.slug.toLowerCase(), z.number !== null ? `/zip/${z.number}/` : `/drafts/${z.slug}/`]),
+        assets: fs.readdirSync(path.join(process.cwd(), "public", "upstream")),
+    };
 }
 export function getZipHtml(slug: string): string {
     return fs.readFileSync(path.join(CONTENT, "rendered", `${slug}.html`), "utf8");
@@ -97,26 +108,6 @@ export function getPrByNumber(n: number): PrMeta | undefined {
 }
 /** Base URL path for a PR overview page, namespaced per repository. No
  *  trailing slash — callers append "/<slug>/" style suffixes. */
-export function prBaseHref(pr: PrMeta): string {
-    return pr.source ? `/external/${pr.source}/${pr.number}` : `/prs/${pr.number}`;
-}
-/** "zips/zip-0316.rst" → "zip-0316" */
-function previewSlug(filename: string): string {
-    return filename.replace(/^.*\//, "").replace(/\.(md|rst)$/i, "");
-}
-/**
- * Every rendered preview of a PR's changed documents, in file-list order.
- * Falls back to the single legacy `preview` field when reading a snapshot
- * written before `previews` existed.
- */
-export function prPreviews(pr: PrMeta): PrPreview[] {
-    const list = pr.previews && pr.previews.length > 0
-        ? pr.previews
-        : pr.preview
-            ? [pr.preview]
-            : [];
-    return list.map((p) => (p.slug ? p : { ...p, slug: previewSlug(p.filename) }));
-}
 export function getPrPreviewHtml(pr: PrMeta, slug: string): string | null {
     // External PR previews are file-keyed by source id so PR numbers from
     // different repos cannot collide.
@@ -126,19 +117,6 @@ export function getPrPreviewHtml(pr: PrMeta, slug: string): string | null {
         return fs.readFileSync(p, "utf8");
     const legacy = path.join(CONTENT, "rendered", `pr-${pr.number}.html`);
     return fs.existsSync(legacy) ? fs.readFileSync(legacy, "utf8") : null;
-}
-/**
- * Best link for a PR's rendered preview: the specific document when one is
- * requested (or only one exists), the overview when several exist.
- */
-export function prPreviewHref(pr: PrMeta, targetSlug?: string): string | null {
-    const previews = prPreviews(pr);
-    if (previews.length === 0)
-        return null;
-    const match = targetSlug ? previews.find((p) => p.slug === targetSlug) : undefined;
-    if (match)
-        return `${prBaseHref(pr)}/${match.slug}/`;
-    return previews.length === 1 ? `${prBaseHref(pr)}/${previews[0].slug}/` : `${prBaseHref(pr)}/`;
 }
 export function getPrError(): string | null {
     return readJson<{

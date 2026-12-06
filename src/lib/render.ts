@@ -2,8 +2,13 @@
  *
  * This module has no file, network or process access, so a command line tool
  * or a browser page can use it. The caller supplies the text, the link
- * targets and, for reStructuredText, the converter (`render-docutils.mts`
- * is the one the sync uses).
+ * targets and the two parts that depend on where the module runs:
+ *
+ *   - for Markdown, the syntax highlighting. The sync uses
+ *     `scripts/render-shiki.mts` (every language); the preview page uses
+ *     `highlight.ts` (a language is loaded when a document uses it).
+ *   - for reStructuredText, the converter. The sync uses
+ *     `scripts/render-docutils.mts`.
  */
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -12,7 +17,6 @@ import remarkMath from "remark-math";
 import remarkRehype from "remark-rehype";
 import rehypeRaw from "rehype-raw";
 import rehypeSlug from "rehype-slug";
-import rehypeShiki from "@shikijs/rehype";
 import rehypeStringify from "rehype-stringify";
 import temml from "temml";
 import { fromHtml } from "hast-util-from-html";
@@ -24,8 +28,8 @@ import type {
     Root as MdastRoot,
     RootContent as MdastContent,
 } from "mdast";
-import type { Transformer } from "unified";
-import { rewriteLinks, type LinkContext } from "./links.mjs";
+import type { Pluggable, Transformer } from "unified";
+import { rewriteLinks, type LinkContext } from "./links";
 
 export type { LinkContext };
 
@@ -43,12 +47,18 @@ export interface Heading {
  *  carry the id of its section. Throws `RenderError` if the conversion fails. */
 export type RstRenderer = (rst: string) => string | Promise<string>;
 
+/** The themes of the code blocks. A highlighting plugin must use these. */
+export const CODE_THEMES = { light: "github-light-high-contrast", dark: "github-dark-high-contrast" } as const;
+
 export interface RenderOptions {
     format: "md" | "rst";
     /** Where the relative links and images of the document go. */
     links: LinkContext;
     /** Required for `format: "rst"`. */
     rst?: RstRenderer;
+    /** Required for `format: "md"`: the rehype plugin that highlights the
+     *  code blocks. */
+    highlight?: Pluggable;
 }
 
 export interface RenderedDocument {
@@ -67,8 +77,11 @@ export class RenderError extends Error {
 export async function renderDocument(source: string, options: RenderOptions): Promise<RenderedDocument> {
     const { meta, body } = parseHeader(source);
     let fragment: string;
-    if (options.format === "md")
-        fragment = await renderMd(body);
+    if (options.format === "md") {
+        if (!options.highlight)
+            throw new Error("renderDocument: Markdown needs the `highlight` option");
+        fragment = await renderMd(body, options.highlight);
+    }
     else {
         if (!options.rst)
             throw new Error("renderDocument: reStructuredText needs the `rst` option");
@@ -168,6 +181,66 @@ export function parseHeader(source: string): { meta: Meta | null; body: string }
         meta[k] = v.length === 1 ? v[0] : v;
     }
     return { meta, body };
+}
+/* A ZIP header "Status:" is either a plain status ("Final"), one revision
+   ("[Revision 1] Final"), or a list of per-revision statuses
+   ("[Revision 0: Canopy, Revision 1: NU6] Final, [Revision 2: NU7] Proposed").
+   Unwrap only the one-revision form. Keep a list verbatim, so the site can
+   show one badge per entry (src/lib/zip-status.ts). `revision` is the highest
+   revision the header names, or null if it names none. */
+export function normalizeStatus(raw: MetaValue | undefined, fallback: string): { status: string; revision: number | null } {
+    const text = String(raw ?? "").trim();
+    if (!text)
+        return { status: fallback, revision: null };
+    const revs = [...text.matchAll(/Revision\s+(\d+)/gi)].map((m) => Number(m[1]));
+    const revision = revs.length > 0 ? Math.max(...revs) : null;
+    const single = text.match(/^\[Revision\s+\d+\]\s*([^[\],]+)$/i);
+    return { status: single ? single[1].trim() : text, revision };
+}
+function parseAuthors(v: MetaValue | undefined): string[] {
+    if (!v)
+        return [];
+    return (Array.isArray(v) ? v : String(v).split(/\n/)).map((s) => s.trim()).filter(Boolean);
+}
+/** The scalar value of a metadata field (the first of a repeated key). */
+export const one = (v: MetaValue | undefined): string => (Array.isArray(v) ? v[0] ?? "" : v ?? "");
+
+/** What a document page shows from the metadata header. */
+export interface DocumentFields {
+    /** The ZIP number, or null for a draft. */
+    number: number | null;
+    title: string;
+    abstract: string;
+    status: string;
+    revision: number | null;
+    owners: string[];
+    credits: string[];
+    originalAuthors: string[];
+    category: string;
+    created: string | null;
+    license: string;
+    discussionsTo: string | null;
+}
+/** The fields of a metadata header, with the value that a page shows for
+ *  each field the header does not have. `slug` is the title of a document
+ *  that has none. */
+export function documentFields(hdr: Meta | null, slug: string): DocumentFields {
+    const numberMatch = String(hdr?.zip ?? "").match(/^\d+$/);
+    const { status, revision } = normalizeStatus(hdr?.status, "Unknown");
+    return {
+        number: numberMatch ? parseInt(numberMatch[0], 10) : null,
+        title: one(hdr?.title ?? slug).trim(),
+        abstract: one(hdr?.abstract ?? "").replace(/\s+/g, " ").trim(),
+        status,
+        revision,
+        owners: parseAuthors(hdr?.owners),
+        credits: parseAuthors(hdr?.credits),
+        originalAuthors: parseAuthors(hdr?.original_authors),
+        category: one(hdr?.category ?? "Unknown").trim(),
+        created: /^\d{4}-\d{2}-\d{2}$/.test(String(hdr?.created ?? "")) ? one(hdr?.created) : null,
+        license: one(hdr?.license ?? "Unknown").trim(),
+        discussionsTo: typeof hdr?.discussions_to === "string" ? hdr.discussions_to.replace(/[<>]/g, "").trim() : null,
+    };
 }
 /** The headings of a page fragment that `renderDocument` made. */
 export function extractHeadings(html: string): Heading[] {
@@ -303,46 +376,49 @@ function remarkZipDeflists(): Transformer<MdastRoot> {
         tree.children = wrapped;
     };
 }
-const mdProcessor = unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkZipDeflists)
-    .use(remarkMath)
-    .use(remarkRehype, {
-    allowDangerousHtml: true,
-    handlers: {
-        math: (_state, node) => mathToHast(node),
-        inlineMath: (_state, node) => mathToHast(node),
-        definitionList: (state, node) => ({
-            type: "element",
-            tagName: "dl",
-            properties: {},
-            children: state.all(node),
-        }),
-        definitionTerm: (state, node) => ({
-            type: "element",
-            tagName: "dt",
-            properties: {},
-            children: state.all(node),
-        }),
-        definitionDescription: (state, node) => ({
-            type: "element",
-            tagName: "dd",
-            properties: {},
-            children: state.all(node),
-        }),
-    },
-})
-    .use(rehypeRaw)
-    .use(rehypeHeadingAnchorLabels)
-    .use(rehypeSlug)
-    .use(rehypeShiki, {
-    themes: { light: "github-light-high-contrast", dark: "github-dark-high-contrast" },
-    defaultColor: false,
-})
-    .use(rehypeStringify);
-async function renderMd(body: string): Promise<string> {
-    const file = await mdProcessor.process(normalizeMathFences(body));
+function mdProcessor(highlight: Pluggable) {
+    return unified()
+        .use(remarkParse)
+        .use(remarkGfm)
+        .use(remarkZipDeflists)
+        .use(remarkMath)
+        .use(remarkRehype, {
+        allowDangerousHtml: true,
+        handlers: {
+            math: (_state, node) => mathToHast(node),
+            inlineMath: (_state, node) => mathToHast(node),
+            definitionList: (state, node) => ({
+                type: "element",
+                tagName: "dl",
+                properties: {},
+                children: state.all(node),
+            }),
+            definitionTerm: (state, node) => ({
+                type: "element",
+                tagName: "dt",
+                properties: {},
+                children: state.all(node),
+            }),
+            definitionDescription: (state, node) => ({
+                type: "element",
+                tagName: "dd",
+                properties: {},
+                children: state.all(node),
+            }),
+        },
+    })
+        .use(rehypeRaw)
+        .use(rehypeHeadingAnchorLabels)
+        .use(rehypeSlug)
+        .use([highlight])
+        .use(rehypeStringify);
+}
+const mdProcessors = new Map<Pluggable, ReturnType<typeof mdProcessor>>();
+async function renderMd(body: string, highlight: Pluggable): Promise<string> {
+    let processor = mdProcessors.get(highlight);
+    if (!processor)
+        mdProcessors.set(highlight, (processor = mdProcessor(highlight)));
+    const file = await processor.process(normalizeMathFences(body));
     return String(file);
 }
 function normalizeMathFences(md: string): string {

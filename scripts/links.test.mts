@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveLink, rewriteLinks, upstreamRefs, type LinkContext } from "./links.mjs";
+import { resolveLink, rewriteLinks, upstreamRefs, type LinkContext } from "../src/lib/links";
 
 const ctx: LinkContext = {
     routes: new Map([
