@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import { upstreamRefs, type LinkContext } from "../src/lib/links";
+import { loadEnv } from "./env.mjs";
 import { splitDiff } from "./patches.mjs";
 import { DOC_RE, docSlug, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
 import { RenderError, documentFields, extractHeadings, normalizeStatus, one, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "../src/lib/render";
@@ -21,6 +22,9 @@ const RENDERED = path.join(CONTENT, "rendered");
 const PUBLIC_API = path.join(ROOT, "public", "api");
 const UPSTREAM_ASSETS = path.join(ROOT, "public", "upstream");
 const REPO = "zcash/zips";
+/* GITHUB_TOKEN can be in .env.local: without a token the GitHub API gives
+ * the files of a few pull requests only. */
+loadEnv(ROOT);
 const COMMIT_BASE = `https://github.com/${REPO}`;
 for (const d of [CONTENT, RENDERED, PUBLIC_API, path.join(PUBLIC_API, "zips"), UPSTREAM_ASSETS]) {
     fs.mkdirSync(d, { recursive: true });
