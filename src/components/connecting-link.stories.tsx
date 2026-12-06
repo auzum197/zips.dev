@@ -10,7 +10,4 @@ const meta: Meta<typeof ConnectingLink> = {
 export default meta;
 type Story = StoryObj<typeof ConnectingLink>;
 
-export const Dots: Story = { args: { variant: "dots" } };
-export const Chain: Story = { args: { variant: "chain" } };
-export const Line: Story = { args: { variant: "line" } };
-export const Waves: Story = { args: { variant: "waves" } };
+export const Default: Story = {};
