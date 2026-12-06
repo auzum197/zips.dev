@@ -28,11 +28,11 @@
  * A segment that passed is never reviewed again; one that never passes stays
  * in English.
  */
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadEnv } from "./env.mjs";
 import { unified } from "unified";
 import rehypeStringify from "rehype-stringify";
 import { fromHtml } from "hast-util-from-html";
@@ -62,20 +62,6 @@ const REVIEW_BATCH_SEGMENTS = 10;
 const REVIEW_BATCH_CHARS = 3500;
 /** Review, correct, review again: at most this many reviews of one segment. */
 const MAX_REVIEW_ROUNDS = 3;
-
-/* .env.local sits in the main checkout; a git worktree does not have its own. */
-function loadEnv(): void {
-    const candidates = [path.join(ROOT, ".env.local")];
-    const common = spawnSync("git", ["-C", ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
-    if (common.status === 0)
-        candidates.push(path.join(path.dirname(common.stdout.trim()), ".env.local"));
-    for (const file of candidates) {
-        if (fs.existsSync(file)) {
-            process.loadEnvFile(file);
-            return;
-        }
-    }
-}
 
 /* ---------- segmentation ---------- */
 
@@ -920,7 +906,7 @@ async function translateDoc(entry: Entry, glossary: Glossary, system: string, re
 }
 
 async function main(): Promise<void> {
-    loadEnv();
+    loadEnv(ROOT);
     const args = process.argv.slice(2);
     const force = args.includes("--force");
     const all = catalog();

@@ -1,0 +1,1154 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminología</h1>
+<p>Las palabras clave "DEBE (MUST)", "NO DEBE (MUST NOT)" y "DEBERÍA (SHOULD)" en este documento deben interpretarse como se describe en BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> cuando, y solo cuando, aparecen en mayúsculas.</p>
+<ul>
+<li><strong>SLH-DSA</strong>: el estándar de firmas basadas en hash sin estado especificado en FIPS 205 <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>, derivado de SPHINCS+ <sup><a href="#user-content-fn-sphincs+" id="user-content-fnref-sphincs+" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</li>
+<li><strong>Randomizer</strong>: un valor pseudoaleatorio al que se le aplica un hash junto con el mensaje para formar el resumen del mensaje.</li>
+<li><strong>Posición</strong>: la clave de un solo uso de la capa inferior, y la instancia FORS debajo de ella, que selecciona el digest del mensaje.</li>
+<li><strong>Instancia FORS</strong>: los k árboles de hash pequeños de altura a en una posición, que en conjunto firman un digest del mensaje. FORS es un esquema de firmas de pocas veces.</li>
+<li><strong>Clave de un solo uso</strong>: una clave Winternitz que firma exactamente un valor.</li>
+<li><strong>Árbol XMSS</strong>: un árbol de hash cuyas hojas son claves de un solo uso.</li>
+<li><strong>Hypertree</strong>: d capas de árboles XMSS, en las que cada clave de un solo uso firma la raíz de un árbol de la capa inferior, o una clave pública de FORS en la capa más baja. La raíz del único árbol superior es la clave pública.</li>
+<li><strong>Altura total (h)</strong>: la suma de las alturas de las capas del hipertree. El hipertree tiene 2ʰ posiciones.</li>
+<li><strong>Poda del hipertree</strong>: una elección del firmante de firmar solo desde un subconjunto fijo de posiciones, reintentando el randomizer hasta que el digest del mensaje seleccione una. Los verificadores aceptan ambos tipos de firma de la misma manera (véase «Poda del hipertree»).</li>
+<li><strong>Perfil regular</strong>: el firmante con poda, para billeteras de hardware y teléfonos.</li>
+<li><strong>Perfil de alto volumen</strong>: el firmante sin poda, para exchanges, pools de minería y otros servidores muy activos.</li>
+<li><strong>Semilla pública</strong>: la primera mitad de una clave pública. Cada hash de árbol y de cadena de la clave la toma como entrada.</li>
+<li><strong>Vida útil</strong>: el número de firmas después del cual la seguridad FORS modelada de una clave cae por debajo de 160 bits. Difiere por perfil.</li>
+<li><strong>Presupuesto de firmas</strong>: el número de firmas que una clave puede hacer: 2²¹ para una clave regular y 2²⁸ para una clave de alto volumen, cada una por debajo de su vida útil.</li>
+</ul>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Resumen</h1>
+<p>Este ZIP propone Bonsai, un esquema de firmas basadas en hash sin estado derivado de SPHINCS+, para autorizar gastos de salidas transparentes de Zcash cuando ECDSA ya no pueda considerarse de confianza. Usa SHA-2 truncado a valores internos de 160 bits, y 18 árboles FORS de altura 10 bajo un hipertree de tres capas de alturas 16, 8 y 8, para firmas de 7 812 bytes y claves públicas de 40 bytes.</p>
+<p>Un formato de firma sirve para dos tipos de firmante. Un firmante regular, para usuarios regulares, que poda el hipertree para que la configuración de la clave y la firma sean más rápidas. Un firmante de alto volumen, para exchanges y pools de minería, que construye el hipertree completo y obtiene un presupuesto de firmas mayor. Los verificadores tratan ambos de la misma manera.</p>
+<p>Estos parámetros se eligieron para mantener las firmas lo suficientemente pequeñas para retransmitirlas y para producirlas en una billetera de hardware, y al mismo tiempo permitir el uso repetido de una clave. Este borrador presenta la evidencia de esas decisiones y los límites del análisis de seguridad.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivación</h1>
+<p>Los gastos transparentes de Zcash usan ECDSA. Una computadora cuántica suficientemente capaz podría derivar una clave privada ECDSA a partir de su clave pública y firmar un gasto. Una dirección puede ocultar una clave pública hasta el momento del gasto, pero un gasto puede exponer la clave mientras otra salida sigue bloqueada a ella. Un destinatario necesita una forma de custodiar fondos cuya autoridad de gasto sobreviva a esa exposición.</p>
+<p>Las firmas basadas en hash son la opción conservadora para esto. Su seguridad descansa únicamente en propiedades de las funciones hash, y Zcash ya depende de SHA-2 para sus hashes de bloque y sus direcciones transparentes. Las firmas de retículos como ML-DSA son más pequeñas, pero descansan en supuestos más nuevos, y los esquemas basados en hash con estado XMSS y LMS son inseguros cuando una billetera se restaura desde su semilla en un segundo dispositivo, algo que las billeteras hacen de forma rutinaria. Un esquema sin estado de la familia SPHINCS+ no necesita registro de firmas pasadas.</p>
+<p>Los conjuntos de parámetros estándar de SLH-DSA no encajan con las restricciones de Zcash. Prevén 2⁶⁴ firmas por clave, mucho más de lo que cualquier billetera hace. Los conjuntos pequeños tardan minutos en firmar en una billetera de hardware, y los conjuntos rápidos de los niveles de 128 y 192 bits producen firmas de 17 a 36 kilobytes que cada nodo tendría que retransmitir y almacenar. Esta propuesta dimensiona una variante de SPHINCS+ para los números de firmas que las claves de Zcash y de Ethereum han mostrado realmente, y para firmar en una billetera de hardware en menos de 15 segundos (véase «Justificación»).</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Implicaciones de privacidad</h1>
+<ul>
+<li><strong>Perfil.</strong> Un firmante regular usa solo posiciones cuyos 9 bits fijos son cero, y un firmante de alto volumen usa todas las posiciones. Después de unas pocas firmas de una clave, un observador puede distinguir qué perfil usa, y por tanto si es más probable que pertenezca a una billetera de hardware o a un teléfono, o a un servicio. Una firma única tiene una probabilidad de 1 en 512 de parecer regular sin serlo.</li>
+</ul>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requisitos</h1>
+<ul>
+<li>Una firma puede falsificarse, por un atacante clásico o cuántico, únicamente rompiendo una propiedad de SHA-2, con un margen de 160 bits para los valores de hash contra el atacante clásico modelado en «¿Por qué valores internos de hash de 160 bits?».</li>
+<li>Un firmante no mantiene estado: una clave restaurada desde su semilla en cualquier cantidad de dispositivos firma de forma segura.</li>
+<li>Una clave mantiene esa seguridad durante al menos 2²¹ firmas hechas por una billetera de hardware o un teléfono, y al menos 2²⁸ hechas por un servidor.</li>
+<li>En un Ledger Nano S Plus, la configuración de la clave y el 90 % de las firmas tardan cada una a lo sumo 15 segundos, incluida la transferencia por USB.</li>
+<li>Una clave generada en un teléfono puede importarse a una billetera de hardware.</li>
+<li>Una firma tiene menos de 8 500 bytes, y cada firma válida le cuesta al verificador la misma cantidad de hashing.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>No requisitos</h1>
+<ul>
+<li>La integración con el protocolo de Zcash, que cubrirá un ZIP aparte: formatos de transacción, scripts o codificaciones de direcciones, comisiones y límites, y derivación de claves a partir de la frase semilla de una billetera.</li>
+</ul>
+<h1 id="overview-of-the-construction"><a class="hanchor" href="#overview-of-the-construction" aria-hidden="true" tabindex="-1">#</a>Descripción general de la construcción</h1>
+<p>Esta sección no es normativa.</p>
+<p>El esquema mantiene la estructura de SLH-DSA (SPHINCS+), tal como se especifica en FIPS 205: una firma de pocas veces en la base, y una pila de árboles de firma de una sola vez por encima de ella que ata cada firma a la clave pública. Se aparta de SLH-DSA en cuatro formas. Todo valor de hash excepto el resumen del mensaje se trunca a 20 bytes (véase «¿Por qué valores internos de hash de 160 bits?» y «Elección de SHA-2»). Las firmas de una sola vez usan una suma de dígitos fija en lugar de cadenas de suma de verificación (véase «Suma de dígitos fija»). Los tamaños son los propios del esquema (véase «Selección de parámetros»). Y un firmante puede podar el hiperárbol, algo que los verificadores no ven (véase «Poda del hiperárbol»).</p>
+<p>Para firmar un mensaje, el esquema lo transforma mediante hashing en un resumen con un aleatorizador y usa FORS para firmar el resumen. Un hiperárbol de árboles XMSS de firma de una sola vez luego ata esa clave pública FORS a la clave pública.</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">flowchart BT</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  MSG["Message + randomizer"]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  FORS["FORS instance"]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  HT["Hypertree of XMSS trees"]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  PK["Public key"]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  MSG -->|"digest"| FORS</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  FORS -->|"FORS public key"| HT</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  HT -->|"top root"| PK</span></span></code></pre>
+<p><strong>FORS firma el mensaje.</strong> El mensaje, el aleatorizador y la clave pública se transforman mediante hashing en un digest. El digest se usa de dos maneras:</p>
+<ol>
+<li>Selecciona la posición: qué clave de una sola vez de la capa inferior, y qué instancia FORS debajo de ella, firma.</li>
+<li>Selecciona una hoja en cada uno de los 18 árboles FORS de la instancia.</li>
+</ol>
+<p>La firma revela los secretos de las hojas junto con los hashes vecinos necesarios para reconstruir la raíz de cada árbol, y las raíces se combinan mediante hashing en la clave pública FORS de la instancia. FORS es un esquema de pocas veces: una instancia se mantiene segura para un puñado de firmas y se debilita gradualmente con más firmas.</p>
+<p><strong>El hiperárbol autentica la clave pública FORS frente a la clave pública raíz.</strong> Está construido a partir de firmas de una sola vez. Una clave de una sola vez puede firmar un solo valor: firmar un segundo valor distinto expone suficiente de su secreto como para falsificar. Por eso, toda clave de una sola vez del hiperárbol tiene una única tarea fija. En la capa inferior firma la clave pública FORS en su posición, y en cada capa por encima firma la raíz de un árbol de abajo. Todos estos valores provienen de las semillas secretas, de modo que usar una posición de nuevo produce la misma firma y no revela nada nuevo. Las claves de una sola vez se agrupan en árboles XMSS apilados en capas. Esto permite que una única raíz superior, la clave pública, cubra toda instancia FORS mientras que cada firma reconstruye solo unos pocos árboles pequeños.</p>
+<p><strong>El verificador asciende desde el mensaje hasta la clave pública.</strong> Reconstruye la clave pública FORS a partir de las hojas reveladas, recupera la clave pública de una sola vez a partir de su firma, reconstruye la raíz de ese árbol a partir de sus hashes vecinos, y repite por las capas hasta llegar a la clave pública. Sigue un único camino por árbol y nunca reconstruye un árbol completo. Una firma, por lo tanto, contiene el aleatorizador, luego para cada árbol FORS el secreto de la hoja revelada y sus hashes vecinos, luego para cada capa desde abajo hacia arriba una firma de una sola vez con su contador y los hashes vecinos del árbol de esa capa (véase «Codificación»).</p>
+<p><strong>El esquema es sin estado.</strong> Todo secreto y árbol se deriva de las semillas secretas de la clave, y el resumen del mensaje elige la posición, de modo que el firmante no guarda registro de lo que ha firmado. El precio es que una clave con mucho uso acaba usando algunas posiciones más de una vez, y cada uso adicional revela más hojas de esa instancia FORS (véase «Medición de la reutilización de FORS»).</p>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Especificación</h1>
+<h2 id="notation"><a class="hanchor" href="#notation" aria-hidden="true" tabindex="-1">#</a>Notación</h2>
+<p>Todos los valores son secuencias de bytes salvo que se indique lo contrario. <math><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>n</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></math> es el tipo de las secuencias de bytes de longitud <math><mi>n</mi></math>, y <math><msup><mi>𝔹</mi><mi>𝕐</mi></msup></math> el tipo de las secuencias de bytes de cualquier longitud.</p>
+<ul>
+<li><math><mrow><mi>x</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>y</mi></mrow></math> es la concatenación de <math><mi>x</mi></math> y <math><mi>y</mi></math>.</li>
+<li><math><mrow><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> son los primeros 20 bytes de <math><mi>x</mi></math>.</li>
+<li><math><mrow><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>i</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es el entero <math><mi>i</mi></math>, con <math><mrow><mn>0</mn><mo>≤</mo><mi>i</mi><mo>&#x3C;</mo><msup><mn>2</mn><mn>32</mn></msup></mrow></math>, como 4 bytes en orden big-endian. <math><mrow><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟨𝟦</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>i</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es asimismo 8 bytes.</li>
+<li><math><mrow><mrow><mi>𝗓</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>n</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es <math><mi>n</mi></math> bytes en cero.</li>
+<li><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow></math> y <math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math> son las funciones de hash de FIPS 180-4 <sup><a href="#user-content-fn-fips180" id="user-content-fnref-fips180" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, con salidas de 32 y 64 bytes.</li>
+<li><math><mrow><mrow><mi>𝖧</mi><mi>𝖬</mi><mi>𝖠</mi><mi>𝖢</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>K</mi><mo separator="true">,</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es HMAC <sup><a href="#user-content-fn-fips198" id="user-content-fnref-fips198" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> con <math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math>, clave <math><mi>K</mi></math> y mensaje <math><mi>x</mi></math>, con una salida de 64 bytes.</li>
+<li>Una etiqueta ASCII son sus bytes literales, sin terminador ni longitud.</li>
+<li>Los bits de una secuencia de bytes se numeran desde 0, empezando por el bit más significativo de cada byte. El bit 0 es el bit más significativo del primer byte.</li>
+<li>Los enteros leídos a partir de bits son sin signo y con el bit más significativo primero.</li>
+</ul>
+<h2 id="parameters"><a class="hanchor" href="#parameters" aria-hidden="true" tabindex="-1">#</a>Parámetros</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Nombre</th><th>Valor</th><th>Significado</th></tr></thead><tbody><tr><td><math><mi>n</mi></math></td><td>20</td><td>Bytes en cada valor de hash, secreto y semilla</td></tr><tr><td><math><mi>k</mi></math></td><td>18</td><td>Árboles FORS por instancia</td></tr><tr><td><math><mi>a</mi></math></td><td>10</td><td>Altura de cada árbol FORS</td></tr><tr><td><math><mi>d</mi></math></td><td>3</td><td>Capas del hiperárbol. La capa 0 es la inferior y la capa 2 la superior.</td></tr><tr><td><math><mrow><msub><mi>h</mi><mn>0</mn></msub><mo separator="true">,</mo><msub><mi>h</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>h</mi><mn>2</mn></msub></mrow></math></td><td>8, 8, 16</td><td>Altura de los árboles XMSS en cada capa</td></tr><tr><td><math><mi>h</mi></math></td><td>32</td><td>Altura total, <math><mrow><msub><mi>h</mi><mn>0</mn></msub><mo>+</mo><msub><mi>h</mi><mn>1</mn></msub><mo>+</mo><msub><mi>h</mi><mn>2</mn></msub></mrow></math></td></tr><tr><td><math><mrow><msub><mi>g</mi><mn>0</mn></msub><mo separator="true">,</mo><msub><mi>g</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>g</mi><mn>2</mn></msub></mrow></math></td><td>7, 7, 9</td><td>Altura viva de cada capa para una clave regular</td></tr><tr><td><math><mi>ℓ</mi></math></td><td>53</td><td>Cadenas por clave de un solo uso, cada una con un dígito de 0 a 7</td></tr><tr><td><math><mi>σ</mi></math></td><td>232</td><td>Suma requerida de los 53 dígitos</td></tr></tbody></table>
+<p>Las etiquetas son las siguientes cadenas ASCII:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Etiqueta</th><th>Valor</th><th align="right">Longitud</th></tr></thead><tbody><tr><td><math><mrow><mi>𝗆</mi><mi>𝗌</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td><td><code>ZPQ-SHA2-160/FORS/v1</code></td><td align="right">20</td></tr><tr><td><math><mrow><mi>𝖽</mi><mi>𝗀</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td><td><code>ZPQ-SHA2-160/DGST/v1</code></td><td align="right">20</td></tr><tr><td><math><mrow><mi>𝖽</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td><td><code>ZPQ-SHA2-160/WOTS/v1</code></td><td align="right">20</td></tr><tr><td><math><mrow><mi>𝗌</mi><mi>𝗂</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td><td><code>ZPQ-SHA2-160/pruned-node/v1</code></td><td align="right">27</td></tr><tr><td><math><mrow><mi>𝗄</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td><td><code>ZPQ-SHA2-160/key/v1</code></td><td align="right">19</td></tr></tbody></table>
+<p>Una clave tiene uno de dos modos, codificado como un byte: <math><mrow><mrow><mi>𝗆</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>0</mn></mrow></math> para el perfil regular y <math><mrow><mrow><mi>𝗆</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>1</mn></mrow></math> para el perfil de alto volumen.</p>
+<h2 id="addresses"><a class="hanchor" href="#addresses" aria-hidden="true" tabindex="-1">#</a>Direcciones</h2>
+<p>Una dirección <math><mrow><mi>A</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>22</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math> nombra el rol de una llamada de hash dentro de una clave:</p>
+<p><math><mrow><mi>A</mi><mo>=</mo><mrow><mi>𝗅</mi><mi>𝖺</mi><mi>𝗒</mi><mi>𝖾</mi><mi>𝗋</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟨𝟦</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗍</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖾</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗍</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mi>w</mi><mn>1</mn></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mi>w</mi><mn>2</mn></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mi>w</mi><mn>3</mn></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>donde <math><mrow><mi>𝗅</mi><mi>𝖺</mi><mi>𝗒</mi><mi>𝖾</mi><mi>𝗋</mi></mrow></math> y <math><mrow><mi>𝗍</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math> son bytes únicos. Esta es la dirección comprimida de FIPS 205 <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>, con los mismos números de tipo:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th align="right">Tipo</th><th>Se usa para</th><th><math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mi>w</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>w</mi><mn>2</mn></msub><mo separator="true">,</mo><msub><mi>w</mi><mn>3</mn></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math></th></tr></thead><tbody><tr><td align="right">0</td><td>Paso de cadena de una sola vez, y el hash de dígito</td><td>(hoja, cadena, paso)</td></tr><tr><td align="right">1</td><td>Comprimir los extremos de las cadenas de una sola vez en una clave pública de una sola vez</td><td>(hoja, 0, 0)</td></tr><tr><td align="right">2</td><td>Nodo del hiperárbol</td><td>(0, altura, índice)</td></tr><tr><td align="right">3</td><td>Hoja o nodo FORS</td><td>(hoja del hiperárbol, altura, índice)</td></tr><tr><td align="right">4</td><td>Compresión de las raíces FORS en una clave pública FORS</td><td>(hoja del hiperárbol, 0, 0)</td></tr><tr><td align="right">5</td><td>Secreto de una sola vez</td><td>(hoja, cadena, 0)</td></tr><tr><td align="right">6</td><td>Secreto FORS</td><td>(hoja del hiperárbol, 0, índice)</td></tr></tbody></table>
+<p>Para los tipos 3, 4 y 6, <math><mrow><mi>𝗅</mi><mi>𝖺</mi><mi>𝗒</mi><mi>𝖾</mi><mi>𝗋</mi></mrow></math> es 0, <math><mrow><mi>𝗍</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖾</mi></mrow></math> y "hoja del hiperárbol" nombran la clave de una sola vez de la capa inferior en la posición de la firma, y los índices de FORS cuentan a través de los 18 árboles: el nodo a la altura <math><mi>j</mi></math> y posición <math><mi>i</mi></math> del árbol <math><mi>t</mi></math> tiene índice <math><mrow><mi>t</mi><mo>⋅</mo><msup><mn>2</mn><mrow><mi>a</mi><mo>−</mo><mi>j</mi></mrow></msup><mo>+</mo><mi>i</mi></mrow></math>.</p>
+<h2 id="hash-functions"><a class="hanchor" href="#hash-functions" aria-hidden="true" tabindex="-1">#</a>Funciones hash</h2>
+<p>Sea <math><mrow><mi>S</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math> la semilla pública de la clave.</p>
+<ul>
+<li><math><mrow><mi>𝖥</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>A</mi><mo separator="true">,</mo><mi>X</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗓</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>44</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>A</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>X</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> para <math><mrow><mi>X</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math>. Su entrada es de 106 bytes.</li>
+<li><math><mrow><mi>𝖳</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>A</mi><mo separator="true">,</mo><mi>X</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗓</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>108</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>A</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>X</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> para <math><mi>X</mi></math> de 2, 18 o 53 valores de 20 bytes. Su entrada es de 190, 510 o 1,210 bytes.</li>
+<li>El nodo a la altura <math><mrow><mi>j</mi><mo>≥</mo><mn>1</mn></mrow></math> e índice <math><mi>i</mi></math> de un árbol hash es <math><mrow><mi>𝖳</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>A</mi><mo separator="true">,</mo><mi>L</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>R</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, donde <math><mi>L</mi></math> y <math><mi>R</mi></math> son los nodos a la altura <math><mrow><mi>j</mi><mo>−</mo><mn>1</mn></mrow></math> con índices <math><mrow><mn>2</mn><mi>i</mi></mrow></math> y <math><mrow><mn>2</mn><mi>i</mi><mo>+</mo><mn>1</mn></mrow></math>, y <math><mi>A</mi></math> tiene palabras <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>0</mn><mo separator="true">,</mo><mi>j</mi><mo separator="true">,</mo><mi>i</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> para un nodo del hiperárbol o (hoja del hiperárbol, <math><mi>j</mi></math>, índice) para un nodo de FORS.</li>
+</ul>
+<p><strong>Raíz a partir de una ruta.</strong> Dado un nodo <math><mi>N</mi></math> a la altura 0 e índice <math><mi>x</mi></math> de un árbol hash, y sus nodos hermanos <math><mrow><msub><mi>P</mi><mn>1</mn></msub><mo separator="true">,</mo><mi>…</mi><mo separator="true">,</mo><msub><mi>P</mi><mi>m</mi></msub></mrow></math> de abajo hacia arriba, el nodo por encima de él a la altura <math><mi>m</mi></math> se calcula de la siguiente manera. Para cada <math><mi>j</mi></math> de 1 a <math><mi>m</mi></math>, el par es <math><mrow><mi>N</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mi>P</mi><mi>j</mi></msub></mrow></math> si <math><mi>x</mi></math> es par y <math><mrow><msub><mi>P</mi><mi>j</mi></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>N</mi></mrow></math> en caso contrario; luego <math><mi>x</mi></math> se convierte en <math><mrow><mi>x</mi><mo>≫</mo><mn>1</mn></mrow></math>, y <math><mi>N</mi></math> se convierte en <math><mi>𝖳</mi></math> del par en la dirección del nodo a la altura <math><mi>j</mi></math> e índice <math><mi>x</mi></math>.</p>
+<p><strong>Resumen del mensaje.</strong> Para una clave pública <math><mrow><mrow><mi>𝖯</mi><mi>𝖪</mi></mrow><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>40</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math>, un aleatorizador <math><mrow><mi>R</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math> y un mensaje <math><mrow><mi>M</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mi>𝕐</mi></msup></mrow></math>:</p>
+<ul>
+<li><math><mrow><mi>I</mi><mo>=</mo><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗆</mi><mi>𝗌</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>R</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖯</mi><mi>𝖪</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>M</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, con una entrada de <math><mrow><mn>80</mn><mo>+</mo><mi>|</mi><mi>M</mi><mi>|</mi></mrow></math> bytes;</li>
+<li><math><mrow><mi>D</mi><mo>=</mo><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖽</mi><mi>𝗀</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>R</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>I</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗓</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗌</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>4</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, con una entrada de exactamente 128 bytes.</li>
+</ul>
+<p>Los bits <math><mrow><mo form="prefix" stretchy="false">[</mo><mn>10</mn><mi>t</mi><mo separator="true">,</mo><mn>10</mn><mi>t</mi><mo>+</mo><mn>10</mn><mo form="postfix" stretchy="false">)</mo></mrow></math> de <math><mi>D</mi></math>, para <math><mi>t</mi></math> de 0 a 17, son el índice de hoja de FORS <math><msub><mi>i</mi><mi>t</mi></msub></math> del árbol <math><mi>t</mi></math>. Los bits <math><mrow><mo form="prefix" stretchy="false">[</mo><mn>180</mn><mo separator="true">,</mo><mn>212</mn><mo form="postfix" stretchy="false">)</mo></mrow></math> son la posición <math><mi>J</mi></math>, un entero con <math><mrow><mn>0</mn><mo>≤</mo><mi>J</mi><mo>&#x3C;</mo><msup><mn>2</mn><mn>32</mn></msup></mrow></math>. Los 300 bits restantes no se usan.</p>
+<p><strong>Posición.</strong> En la capa <math><mi>λ</mi></math> con altura <math><msub><mi>h</mi><mi>λ</mi></msub></math>, un índice <math><msub><mi>J</mi><mi>λ</mi></msub></math> nombra el árbol <math><mrow><msub><mi>J</mi><mi>λ</mi></msub><mo>≫</mo><msub><mi>h</mi><mi>λ</mi></msub></mrow></math> y la hoja <math><mrow><msub><mi>J</mi><mi>λ</mi></msub><mo lspace="0.2222em" rspace="0.2222em">mod</mo><msup><mn>2</mn><msub><mi>h</mi><mi>λ</mi></msub></msup></mrow></math>. <math><mrow><msub><mi>J</mi><mn>0</mn></msub><mo>=</mo><mi>J</mi></mrow></math>, y <math><mrow><msub><mi>J</mi><mrow><mi>λ</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>J</mi><mi>λ</mi></msub><mo>≫</mo><msub><mi>h</mi><mi>λ</mi></msub></mrow></math>, de modo que la capa 2 tiene el único árbol 0.</p>
+<p><strong>Hash de dígito.</strong> Para el valor <math><mrow><mi>V</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math> firmado por la clave de una sola vez en una capa, árbol y hoja, y un contador <math><mi>c</mi></math> con <math><mrow><mn>0</mn><mo>≤</mo><mi>c</mi><mo>&#x3C;</mo><msup><mn>2</mn><mn>32</mn></msup></mrow></math>:</p>
+<p><math><mrow><mi>G</mi><mo>=</mo><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖽</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>A</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>V</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>c</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>donde <math><mi>A</mi></math> tiene esa capa y árbol, tipo 0 y palabras (hoja, 0, 0). Su entrada es de 86 bytes. <math><mi>G</mi></math> es <em>válido</em> cuando su bit 0 es cero y sus dígitos suman <math><mi>σ</mi></math>. Sus dígitos <math><mrow><msub><mi>m</mi><mn>0</mn></msub><mo separator="true">,</mo><mi>…</mi><mo separator="true">,</mo><msub><mi>m</mi><mn>52</mn></msub></mrow></math> son los bits <math><mrow><mo form="prefix" stretchy="false">[</mo><mn>1</mn><mo separator="true">,</mo><mn>160</mn><mo form="postfix" stretchy="false">)</mo></mrow></math> leídos como 53 enteros de tres bits, siendo <math><msub><mi>m</mi><mi>i</mi></msub></math> los bits <math><mrow><mo form="prefix" stretchy="false">[</mo><mn>1</mn><mo>+</mo><mn>3</mn><mi>i</mi><mo separator="true">,</mo><mn>4</mn><mo>+</mo><mn>3</mn><mi>i</mi><mo form="postfix" stretchy="false">)</mo></mrow></math>.</p>
+<p><strong>Funciones seudaleatorias.</strong></p>
+<ul>
+<li>Candidato de aleatorizador <math><mi>c</mi></math>: <math><mrow><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖧</mi><mi>𝖬</mi><mi>𝖠</mi><mi>𝖢</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow><mo separator="true">,</mo><mtext> </mtext><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗆</mi><mi>𝗌</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>M</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>c</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+<li>Hermano derivado en la dirección <math><mi>A</mi></math>: <math><mrow><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖧</mi><mi>𝖬</mi><mi>𝖠</mi><mi>𝖢</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow><mo separator="true">,</mo><mtext> </mtext><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗌</mi><mi>𝗂</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>A</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>.</li>
+</ul>
+<details>
+<summary>
+<h3 id="rationale-for-the-hash-inputs"><a class="hanchor" href="#rationale-for-the-hash-inputs" aria-hidden="true" tabindex="-1">#</a>Justificación de las entradas de hash</h3>
+</summary>
+<p>Ninguna de las llamadas a hash puede compartir una entrada. Las llamadas son:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Llamada</th><th>Hash</th><th>Entrada, en orden</th><th align="right">Bytes</th></tr></thead><tbody><tr><td><math><mi>𝖥</mi></math></td><td><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow></math></td><td><math><mi>S</mi></math>, 44 bytes cero, <math><mi>A</mi></math>, un valor</td><td align="right">106</td></tr><tr><td>Hash de dígito</td><td><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow></math></td><td><math><mrow><mi>𝖽</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>, <math><mi>S</mi></math>, <math><mi>A</mi></math>, <math><mi>V</mi></math>, contador</td><td align="right">86</td></tr><tr><td><math><mi>𝖳</mi></math></td><td><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math></td><td><math><mi>S</mi></math>, 108 bytes cero, <math><mi>A</mi></math>, luego 2, 18 o 53 valores</td><td align="right">190, 510 o 1,210</td></tr><tr><td><math><mi>I</mi></math></td><td><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math></td><td><math><mrow><mi>𝗆</mi><mi>𝗌</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>, <math><mi>R</mi></math>, <math><mrow><mi>𝖯</mi><mi>𝖪</mi></mrow></math>, <math><mi>M</mi></math></td><td align="right">80 + longitud de <math><mi>M</mi></math></td></tr><tr><td><math><mi>D</mi></math></td><td><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math></td><td><math><mrow><mi>𝖽</mi><mi>𝗀</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>, <math><mi>R</mi></math>, <math><mi>S</mi></math>, <math><mi>I</mi></math>, 4 bytes cero</td><td align="right">128</td></tr><tr><td>Bloque de parámetros</td><td><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math></td><td><math><mi>P</mi></math></td><td align="right">167</td></tr><tr><td>Semillas secretas</td><td>HMAC con clave <math><msub><mi>K</mi><mn>1</mn></msub></math> y <math><msub><mi>K</mi><mn>2</mn></msub></math></td><td><math><mrow><mi>𝗄</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>, modo, rol, <math><mrow><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>P</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></td><td align="right">85</td></tr><tr><td>Aleatorizador</td><td>HMAC con clave <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow></math></td><td><math><mi>S</mi></math>, <math><mrow><mi>𝗆</mi><mi>𝗌</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>, <math><mi>M</mi></math>, contador</td><td align="right">44 + longitud de <math><mi>M</mi></math></td></tr><tr><td>Hermano derivado</td><td>HMAC con clave <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow></math></td><td><math><mi>S</mi></math>, <math><mrow><mi>𝗌</mi><mi>𝗂</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>, <math><mi>A</mi></math></td><td align="right">69</td></tr></tbody></table>
+<p>Las dos llamadas a <math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow></math> difieren en longitud. Dentro de <math><mi>𝖥</mi></math>, y dentro de <math><mi>𝖳</mi></math>, la dirección difiere en tipo o en palabras, y los tres usos de <math><mi>𝖳</mi></math> también difieren en longitud. El hash de dígito comparte su dirección con el primer paso de la primera cadena de la misma clave de un solo uso, de modo que solo su etiqueta y su longitud lo distinguen de <math><mi>𝖥</mi></math>.</p>
+<p>Una llamada HMAC hashea su clave, rellenada a 128 bytes, antes de su mensaje. <math><mi>I</mi></math> y <math><mi>D</mi></math> comienzan con etiquetas distintas, y <math><mi>P</mi></math> con los bytes 0, 0, 0, 20. <math><mi>𝖳</mi></math>, <math><mi>P</mi></math> y toda llamada HMAC son más largos que <math><mi>D</mi></math>. Los bytes 40 a 127 son todos cero en <math><mi>𝖳</mi></math>, todos 0x36 o 0x5c en una llamada HMAC, y ninguno de los dos en <math><mi>P</mi></math>. Para que <math><mi>I</mi></math> comparta una entrada con <math><mi>𝖳</mi></math> o con una llamada HMAC, sus bytes 60 a 79, que contienen la raíz de la clave pública, tendrían que ser iguales a esos bytes fijos, lo cual requiere una preimagen de <math><mi>𝖳</mi></math>. Los dos mensajes HMAC bajo <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow></math> comienzan con <math><mi>S</mi></math> y luego difieren en sus etiquetas. La derivación de semillas tiene una clave distinta, y su mensaje tiene el byte de rol, 0 o 1, en el desplazamiento 20, donde los otros dos tienen el primer byte de una etiqueta.</p>
+<p>El aleatorizador va antes del mensaje en <math><mi>I</mi></math>, de modo que dos mensajes cuyos estados del hash colisionan a mitad de camino no permanecen colisionados bajo un nuevo aleatorizador. La clave pública entra en <math><mi>I</mi></math>, de modo que un mismo mensaje obtiene resúmenes no relacionados bajo claves distintas. Los cuatro bytes cero en <math><mi>D</mi></math> son un contador de molienda de resumen fijado en cero, ya que este conjunto de parámetros no realiza molienda (véase «Motivación de cada parámetro»). Hacen que la entrada de <math><mi>D</mi></math> sea exactamente un bloque <math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math> antes del relleno.</p>
+<p><math><mi>𝖥</mi></math> rellena la semilla pública a un bloque <math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow></math>, y <math><mi>𝖳</mi></math> a un bloque <math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow></math>, de modo que un firmante y un verificador computan el estado del hash tras ese bloque una vez por clave.</p>
+</details>
+<h2 id="key-generation"><a class="hanchor" href="#key-generation" aria-hidden="true" tabindex="-1">#</a>Generación de claves</h2>
+<p>La generación de claves toma dos entradas secretas <math><mrow><msub><mi>K</mi><mn>1</mn></msub><mo separator="true">,</mo><msub><mi>K</mi><mn>2</mn></msub><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math>, la semilla pública <math><mrow><mi>S</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math> y un modo.</p>
+<p><math><msub><mi>K</mi><mn>1</mn></msub></math> y <math><msub><mi>K</mi><mn>2</mn></msub></math> DEBEN (MUST) mantenerse en secreto. Juntos, DEBEN (MUST) ser elegidos de manera uniforme al azar para cada clave, o derivados de los secretos de la billetera mediante una función pseudoaleatoria bajo una ruta de derivación que no se use para ninguna otra clave.</p>
+<p><math><mi>S</mi></math> DEBE (MUST) ser elegido de manera uniforme al azar para cada clave, de forma independiente de cualquier otra clave, o derivado de los secretos de la billetera mediante una función pseudoaleatoria bajo una ruta de derivación que no se use para ninguna otra clave. Ninguna parte distinta del propietario de la clave puede elegirlo o influir en él. Una billetera DEBE (MUST) conservar el modo junto con los secretos a partir de los cuales se generó la clave, ya que las mismas entradas dan una clave distinta en el otro modo.</p>
+<p><strong>Bloque de parámetros.</strong> <math><mrow><mi>P</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>167</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></mrow></math> enumera cada valor que decide qué valor firma una clave de un solo uso y qué dígitos revela. Cada entero es <math><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow></math>, y cada etiqueta es <math><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow></math> de su longitud seguida de sus bytes. Las alturas se listan comenzando por la capa inferior.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th align="right">Desplazamiento</th><th align="right">Bytes</th><th>Campo</th><th align="right">Valor</th></tr></thead><tbody><tr><td align="right">0</td><td align="right">4</td><td>Tamaño del valor del hash en bytes</td><td align="right">20</td></tr><tr><td align="right">4</td><td align="right">4</td><td>Árboles FORS</td><td align="right">18</td></tr><tr><td align="right">8</td><td align="right">4</td><td>Altura de árbol FORS</td><td align="right">10</td></tr><tr><td align="right">12</td><td align="right">4</td><td>Bits de molienda</td><td align="right">0</td></tr><tr><td align="right">16</td><td align="right">4</td><td>Capas del hipertree</td><td align="right">3</td></tr><tr><td align="right">20</td><td align="right">4</td><td>Altura de la capa 0</td><td align="right">8</td></tr><tr><td align="right">24</td><td align="right">4</td><td>Altura viva de la capa 0 para una clave regular</td><td align="right">7</td></tr><tr><td align="right">28</td><td align="right">4</td><td>Altura de la capa 1</td><td align="right">8</td></tr><tr><td align="right">32</td><td align="right">4</td><td>Altura viva de la capa 1 para una clave regular</td><td align="right">7</td></tr><tr><td align="right">36</td><td align="right">4</td><td>Altura de la capa 2</td><td align="right">16</td></tr><tr><td align="right">40</td><td align="right">4</td><td>Altura viva de la capa 2 para una clave regular</td><td align="right">9</td></tr><tr><td align="right">44</td><td align="right">4</td><td>Bits por dígito</td><td align="right">3</td></tr><tr><td align="right">48</td><td align="right">4</td><td>Cadenas por clave de un solo uso</td><td align="right">53</td></tr><tr><td align="right">52</td><td align="right">4</td><td>Suma de dígitos requerida</td><td align="right">232</td></tr><tr><td align="right">56</td><td align="right">4</td><td>Bits iniciales del hash de dígito requeridos en cero</td><td align="right">1</td></tr><tr><td align="right">60</td><td align="right">4</td><td>Bytes de contador</td><td align="right">4</td></tr><tr><td align="right">64</td><td align="right">24</td><td>Etiqueta de mensaje</td><td align="right"><math><mrow><mi>𝗆</mi><mi>𝗌</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td></tr><tr><td align="right">88</td><td align="right">24</td><td>Etiqueta de digest</td><td align="right"><math><mrow><mi>𝖽</mi><mi>𝗀</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td></tr><tr><td align="right">112</td><td align="right">24</td><td>Etiqueta de dígito</td><td align="right"><math><mrow><mi>𝖽</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td></tr><tr><td align="right">136</td><td align="right">31</td><td>Etiqueta de hermano derivado</td><td align="right"><math><mrow><mi>𝗌</mi><mi>𝗂</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math></td></tr></tbody></table>
+<p><math><mrow><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>P</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es <code>37098baae7b6f8107f3a801069d7f031bb9a922adc615360d71fe2eda8d2835341992a48f998278f3dd3a5d804cc5c40aafa7497bf506830d8718fa76b875b2b</code>.</p>
+<p><strong>Semillas secretas.</strong> Para <math><mrow><mrow><mi>𝗋</mi><mi>𝗈</mi><mi>𝗅</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>0</mn></mrow></math> y <math><mrow><mrow><mi>𝗋</mi><mi>𝗈</mi><mi>𝗅</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>1</mn></mrow></math>:</p>
+<p><math><mrow><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗋</mi><mi>𝗌</mi><mi>𝗍</mi><mn>𝟤𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖧</mi><mi>𝖬</mi><mi>𝖠</mi><mi>𝖢</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><msub><mi>K</mi><mn>1</mn></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mi>K</mi><mn>2</mn></msub><mo separator="true">,</mo><mtext> </mtext><mrow><mi>𝗄</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗆</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝖾</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗋</mi><mi>𝗈</mi><mi>𝗅</mi><mi>𝖾</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟧𝟣𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>P</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>donde <math><mrow><mi>𝗆</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝖾</mi></mrow></math> y <math><mrow><mi>𝗋</mi><mi>𝗈</mi><mi>𝗅</mi><mi>𝖾</mi></mrow></math> son bytes individuales. El rol 0 da <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow></math> y el rol 1 da <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow></math>, cada uno de tipo <math><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>20</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></math>.</p>
+<p>Un cambio en cualquier valor de <math><mi>P</mi></math> da semillas secretas no relacionadas a partir de las mismas entradas. Un cambio en la construcción que <math><mi>P</mi></math> no describe, como las funciones hash, la disposición de direcciones o cómo se leen los dígitos, DEBE (MUST) cambiar <math><mrow><mi>𝗄</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗅</mi></mrow></math>.</p>
+<details>
+<summary>
+<h3 id="rationale-for-the-secret-seeds"><a class="hanchor" href="#rationale-for-the-secret-seeds" aria-hidden="true" tabindex="-1">#</a>Justificación de las semillas secretas</h3>
+</summary>
+<p>Varios valores de <math><mi>P</mi></math>, como la suma de dígitos y las alturas vivas, no cambian ningún byte de una firma. Sin <math><mi>P</mi></math> en la derivación, un conjunto de parámetros reajustado en uno de ellos haría que las mismas claves de un solo uso firmaran valores diferentes o revelaran dígitos diferentes, lo que rompe una clave de un solo uso (véase «Suma de dígitos fija»). Con él, un conjunto de parámetros reajustado tiene claves diferentes.</p>
+<p>Ambas entradas secretas entran en ambas semillas secretas. Todo secreto de un solo uso proviene de <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow></math>, pero los hermanos derivados de una clave regular provienen de <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow></math> y entran en las raíces de los árboles que firman las claves de un solo uso de las capas 1 y 2. Si cada semilla proviniera de una sola entrada, reutilizar <math><msub><mi>K</mi><mn>1</mn></msub></math> con otro <math><msub><mi>K</mi><mn>2</mn></msub></math> haría que esas claves de un solo uso firmaran dos raíces diferentes. Aquí, un cambio en cualquiera de las entradas da semillas no relacionadas y, por lo tanto, una clave diferente.</p>
+</details>
+<p><strong>Claves de un solo uso.</strong> El secreto de la cadena <math><mi>i</mi></math> de una clave de un solo uso es <math><mrow><mi>𝖥</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>A</mi><mo separator="true">,</mo><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, con <math><mi>A</mi></math> de tipo 5 en la capa y el árbol de esa clave y palabras (hoja, <math><mi>i</mi></math>, 0). El paso de cadena <math><mi>s</mi></math>, para <math><mi>s</mi></math> de 0 a 6, aplica <math><mi>𝖥</mi></math> con tipo 0 y palabras (hoja, <math><mi>i</mi></math>, <math><mi>s</mi></math>). El final de una cadena es su secreto después de los siete pasos. La clave pública de un solo uso, una hoja del hiperárbol, es <math><mi>𝖳</mi></math> sobre los 53 finales de cadena en orden, con tipo 1 y palabras (hoja, 0, 0).</p>
+<p><strong>Hermanos derivados.</strong> Una clave regular no construye la mitad derecha del hash tree por encima de su altura viva en ninguna capa. En su lugar usa el hermano derivado en la dirección de tipo 2, en esa capa y árbol, con palabras <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>0</mn><mo separator="true">,</mo><mi>j</mi><mo separator="true">,</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math>, para cada altura <math><mi>j</mi></math> desde <math><msub><mi>g</mi><mi>λ</mi></msub></math> hasta <math><mrow><msub><mi>h</mi><mi>λ</mi></msub><mo>−</mo><mn>1</mn></mrow></math>. Sus propios nodos en esas alturas tienen todos índice 0.</p>
+<p><strong>Clave pública.</strong> El árbol superior es la capa 2, árbol 0.</p>
+<ul>
+<li>Para una clave de alto volumen, la raíz <math><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math> es la raíz del árbol superior completo de <math><msup><mn>2</mn><mn>16</mn></msup></math> hojas.</li>
+<li>Para una clave regular, se construyen las hojas 0 a 511 y se pliegan en el nodo de altura 9 e índice 0. Luego, para cada altura <math><mi>j</mi></math> de 9 a 15, se combina el nodo actual, como hijo izquierdo, con el hermano derivado en las palabras <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>0</mn><mo separator="true">,</mo><mi>j</mi><mo separator="true">,</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math>, en el nodo de altura <math><mrow><mi>j</mi><mo>+</mo><mn>1</mn></mrow></math> e índice 0. El nodo de altura 16 es <math><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math>.</li>
+</ul>
+<p>La clave pública es <math><mrow><mrow><mi>𝖯</mi><mi>𝖪</mi></mrow><mo>=</mo><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></mrow></math>, de tipo <math><msup><mi>𝔹</mi><mrow><mi>𝕐</mi><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>40</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></mrow></msup></math>.</p>
+<h2 id="signing"><a class="hanchor" href="#signing" aria-hidden="true" tabindex="-1">#</a>Firma</h2>
+<p>Una firma se calcula a partir de <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow></math>, <math><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗉</mi><mi>𝗋</mi><mi>𝖿</mi></mrow></math>, <math><mrow><mi>𝖯</mi><mi>𝖪</mi></mrow></math>, el modo y un mensaje <math><mrow><mi>M</mi><mo lspace="0.2222em" rspace="0.2222em">:</mo><msup><mi>𝔹</mi><mi>𝕐</mi></msup></mrow></math>.</p>
+<p>El mensaje se firma tal como se recibe. No se calcula su hash de antemano ni se le añade ninguna cadena de contexto o longitud. Un protocolo que use este esquema define <math><mi>M</mi></math> y es responsable de mantener distintos los mensajes que firma para propósitos diferentes.</p>
+<ol>
+<li><strong>Aleatorizador y posición.</strong> Para <math><mi>c</mi></math> desde 0 hacia arriba, sea <math><mi>R</mi></math> el candidato de aleatorizador <math><mi>c</mi></math>, y se calculan <math><mi>D</mi></math>, los índices <math><msub><mi>i</mi><mi>t</mi></msub></math> y la posición <math><mi>J</mi></math>. Un firmante de alto volumen toma el candidato 0. Un firmante regular toma el primer candidato para el cual <math><mrow><mi>J</mi><mo lspace="0.2222em" rspace="0.2222em">&#x26;</mo><mrow><mn>𝟶</mn><mi>𝚡</mi><mi>𝙵</mi><mi>𝙴</mi><mn>𝟶𝟶𝟾𝟶𝟾𝟶</mn></mrow><mo>=</mo><mn>0</mn></mrow></math>, es decir, los bits 25 a 31, 15 y 7 de <math><mi>J</mi></math> son cero, contando desde el bit menos significativo. Si ningún <math><mrow><mi>c</mi><mo>&#x3C;</mo><msup><mn>2</mn><mn>32</mn></msup></mrow></math> califica, la firma falla.</li>
+<li><strong>FORS.</strong> En el árbol de la capa inferior <math><mrow><mi>J</mi><mo>≫</mo><mn>8</mn></mrow></math> y la hoja <math><mrow><mi>J</mi><mo lspace="0.2222em" rspace="0.2222em">mod</mo><mn>256</mn></mrow></math>, para cada árbol <math><mi>t</mi></math> de 0 a 17, sea <math><mrow><mi>x</mi><mo>=</mo><mn>1024</mn><mi>t</mi><mo>+</mo><msub><mi>i</mi><mi>t</mi></msub></mrow></math>. El secreto es <math><mrow><mi>𝖥</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>A</mi><mo separator="true">,</mo><mrow><mi>𝖲</mi><mi>𝖪</mi><mi>.</mi><mi>𝗌</mi><mi>𝖾</mi><mi>𝖾</mi><mi>𝖽</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> con tipo 6 y palabras (hoja del hiperárbol, 0, <math><mi>x</mi></math>), y su hoja es <math><mi>𝖥</mi></math> del secreto con tipo 3 y las mismas palabras. Se emiten el secreto y sus 10 nodos hermanos desde la hoja hacia arriba. Se calculan las 18 raíces y se comprimen, en orden, con <math><mi>𝖳</mi></math> en tipo 4. El resultado es el primer valor firmado <math><mi>V</mi></math>.</li>
+<li><strong>Hiperárbol.</strong> Para cada capa <math><mi>λ</mi></math> de 0 a 2, se toma el árbol y la hoja de <math><msub><mi>J</mi><mi>λ</mi></msub></math>. Se busca el contador más pequeño <math><mi>c</mi></math> para el cual el hash de dígitos de <math><mi>V</mi></math> es válido; si no hay ninguno por debajo de <math><msup><mn>2</mn><mn>32</mn></msup></math>, la firma falla. Se emite <math><mrow><mrow><mi>𝖻</mi><mi>𝖾</mi><mn>𝟥𝟤</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>c</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math>, luego el secreto de la cadena <math><mi>i</mi></math> avanzado <math><msub><mi>m</mi><mi>i</mi></msub></math> pasos por cada <math><mi>i</mi></math>, luego los <math><msub><mi>h</mi><mi>λ</mi></msub></math> nodos hermanos desde la hoja hacia arriba. Un firmante regular construye el subárbol vivo de cada árbol y usa hermanos derivados por encima de él; un firmante de alto volumen construye cada árbol por completo. Se establece <math><mi>V</mi></math> como la raíz del árbol.</li>
+</ol>
+<p>Un firmante DEBE (MUST) usar el contador calificativo más pequeño en el paso 3, en cada capa de cada firma. Una búsqueda en paralelo DEBE (MUST) devolver el contador calificativo más pequeño, no el primero que encuentre cualquier trabajador, y una búsqueda interrumpida NO DEBE (MUST NOT) reanudarse más allá de un contador que no haya verificado. Los verificadores no comprueban esta regla (véase "Suma fija de dígitos").</p>
+<p>Un firmante DEBE (MUST) calcular <math><mi>R</mi></math> por sí mismo según lo especificado en el paso 1, y NO DEBE (MUST NOT) firmar con un aleatorizador elegido por otra parte.</p>
+<p>Un firmante que mantiene una caché de nodos de árbol, incluida una mantenida por otro dispositivo, DEBE (MUST) comprobar cada nodo que lea de la caché contra su propio <math><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math> antes de publicar cualquier parte de una firma que dependa de él.</p>
+<p><strong>Presupuesto de firmas.</strong> Un firmante NO DEBE (MUST NOT) hacer más de <math><msup><mn>2</mn><mn>21</mn></msup></math> firmas con una clave regular ni <math><msup><mn>2</mn><mn>28</mn></msup></math> con una clave de alto volumen. El presupuesto cubre conjuntamente todas las copias de una clave. Nada en una firma muestra cuántas firmas ha hecho su clave, de modo que ningún verificador puede imponerlo. Un firmante que pudiera exceder el presupuesto regular DEBERÍA (SHOULD) usar una clave de alto volumen. Un firmante que pudiera exceder el presupuesto de alto volumen DEBE (MUST) contar sus firmas en un almacenamiento que sobreviva a los reinicios, actualizar el conteo antes de publicar cada firma, y detenerse en el presupuesto o pasar a una clave nueva. Los firmantes concurrentes con una sola clave DEBEN (MUST) reservar firmas a partir de un solo conteo, o de asignaciones disjuntas cuya suma quepa en el presupuesto. La recuperación desde una copia de seguridad DEBE (MUST) preservar las firmas ya reservadas, incluidas las reservadas desde que se hizo la copia de seguridad. Un firmante que no pueda establecer cuánto queda de una asignación DEBE (MUST) dejar de usar esa asignación o pasar a una clave nueva.</p>
+<h2 id="verification"><a class="hanchor" href="#verification" aria-hidden="true" tabindex="-1">#</a>Verificación</h2>
+<p>Dada una clave pública, un mensaje <math><mi>M</mi></math> y una firma, un verificador:</p>
+<ol>
+<li>Rechaza a menos que la clave pública tenga exactamente 40 bytes y la firma exactamente 7,812 bytes, y divide la clave pública en <math><mi>S</mi></math> y <math><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math>.</li>
+<li>Calcula <math><mi>D</mi></math> con los primeros 20 bytes de la firma como <math><mi>R</mi></math>, la clave pública tal como se recibe y el mensaje exacto <math><mi>M</mi></math>, y lee los índices <math><msub><mi>i</mi><mi>t</mi></msub></math> y la posición <math><mi>J</mi></math>.</li>
+<li>Recupera la clave pública de FORS. Toda dirección en este paso tiene capa 0, árbol <math><mrow><mi>J</mi><mo>≫</mo><mn>8</mn></mrow></math> y, como hoja del hiperárbol, <math><mrow><mi>J</mi><mo lspace="0.2222em" rspace="0.2222em">mod</mo><mn>256</mn></mrow></math>. Para cada árbol <math><mi>t</mi></math> de 0 a 17, en orden, lee un secreto y 10 hermanos. Con <math><mrow><mi>x</mi><mo>=</mo><mn>1024</mn><mi>t</mi><mo>+</mo><msub><mi>i</mi><mi>t</mi></msub></mrow></math>, la hoja es <math><mi>𝖥</mi></math> del secreto en tipo 3 con palabras (hoja del hiperárbol, 0, <math><mi>x</mi></math>), y la raíz del árbol <math><mi>t</mi></math> es la raíz obtenida de la ruta de esa hoja, en el índice <math><mi>x</mi></math>, con esos hermanos. <math><mi>V</mi></math> es <math><mi>𝖳</mi></math> de las 18 raíces en orden, en tipo 4.</li>
+<li>Recupera la raíz de cada capa. Para cada capa <math><mi>λ</mi></math> de 0 a 2, con el árbol y la hoja que <math><msub><mi>J</mi><mi>λ</mi></msub></math> nombra (véase "Posición"), lee el contador de 4 bytes y rechaza a menos que el hash de dígitos de <math><mi>V</mi></math> sea válido. Para cada cadena <math><mi>i</mi></math> de 0 a 52, en orden, lee un valor de cadena y le aplica los pasos de cadena <math><msub><mi>m</mi><mi>i</mi></msub></math> a 6; un valor de cadena con <math><mrow><msub><mi>m</mi><mi>i</mi></msub><mo>=</mo><mn>7</mn></mrow></math> se deja tal como está. La clave pública de un solo uso es <math><mi>𝖳</mi></math> de los 53 resultados en orden, en tipo 1. La nueva <math><mi>V</mi></math> es la raíz obtenida de la ruta de esa clave, en el índice de la hoja, con los <math><msub><mi>h</mi><mi>λ</mi></msub></math> hermanos de la capa.</li>
+<li>Acepta si y solo si la <math><mi>V</mi></math> final es igual a <math><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math>.</li>
+</ol>
+<p>Un verificador NO DEBE (MUST NOT) rechazar una firma porque su posición quede fuera de la porción de un firmante regular, o porque su contador no sea el más pequeño que califique.</p>
+<p>Cada firma válida cuesta al verificador 139 pasos de cadena y un hash de dígitos por capa, <math><mrow><mn>53</mn><mo>⋅</mo><mn>7</mn><mo>−</mo><mn>232</mn><mo>=</mo><mn>139</mn></mrow></math>.</p>
+<h2 id="encoding"><a class="hanchor" href="#encoding" aria-hidden="true" tabindex="-1">#</a>Codificación</h2>
+<p>Una clave pública es <math><mrow><mi>S</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖯</mi><mi>𝖪</mi><mi>.</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></mrow></math>, 40 bytes. Una firma es de 7,812 bytes, dispuestos como sigue, con desplazamientos desde cero y el extremo excluido. No hay encabezados, prefijos de longitud, campos opcionales ni bytes finales.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Bytes</th><th>Campo</th></tr></thead><tbody><tr><td>0–20</td><td>Aleatorizador <math><mi>R</mi></math></td></tr><tr><td>20–3,980</td><td>18 pruebas de FORS de 220 bytes: el secreto, luego 10 hermanos</td></tr><tr><td>3,980–5,044</td><td>Capa 0: contador, luego 53 valores de cadena</td></tr><tr><td>5,044–5,204</td><td>Capa 0: 8 hermanos</td></tr><tr><td>5,204–6,268</td><td>Capa 1: contador, luego 53 valores de cadena</td></tr><tr><td>6,268–6,428</td><td>Capa 1: 8 hermanos</td></tr><tr><td>6,428–7,492</td><td>Capa 2: contador, luego 53 valores de cadena</td></tr><tr><td>7,492–7,812</td><td>Capa 2: 16 hermanos</td></tr></tbody></table>
+<p>El tamaño es <math><mrow><mn>20</mn><mo>+</mo><mn>20</mn><mi>k</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>a</mi><mo>+</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>+</mo><mi>d</mi><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>4</mn><mo>+</mo><mn>20</mn><mi>ℓ</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>+</mo><mn>20</mn><mi>h</mi><mo>=</mo><mn>20</mn><mo>+</mo><mn>3,960</mn><mo>+</mo><mn>3,192</mn><mo>+</mo><mn>640</mn><mo>=</mo><mn>7,812</mn></mrow></math>.</p>
+<h1 id="deployment"><a class="hanchor" href="#deployment" aria-hidden="true" tabindex="-1">#</a>Despliegue</h1>
+<p>Este ZIP especifica únicamente un esquema de firmas. Su despliegue será especificado por el ZIP que lo integre en el protocolo transparente.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Justificación</h1>
+<h2 id="custom-parameters"><a class="hanchor" href="#custom-parameters" aria-hidden="true" tabindex="-1">#</a>Parámetros personalizados</h2>
+<p>Ningún conjunto de parámetros estándar se adapta a una billetera de hardware (véase "Motivación"). leanSPHINCS <sup><a href="#user-content-fn-leansphincs" id="user-content-fnref-leansphincs" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>, el diseño más reciente de Ethereum, prevé menos firmas por clave, como nosotros, pero optimiza el costo de probar firmas en agregado.</p>
+<p>Comparamos los conjuntos de parámetros de NIST y leanSPHINCS con Bonsai en un Ledger Nano S Plus, un iPhone 16e y un servidor x86-64 sin SHA-NI.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Conjunto de parámetros</th><th align="right">Bits de hash</th><th align="right">Bytes</th><th align="right">Firmado en Ledger</th><th align="right">Firmado en móvil</th><th align="right">Firmado en servidor</th><th align="right">Trabajo del verificador</th></tr></thead><tbody><tr><td>Bonsai (regular / alto volumen)</td><td align="right">160</td><td align="right">7,812</td><td align="right">13.1 s</td><td align="right">0.03 / 0.04 s</td><td align="right">0.14 s</td><td align="right">1×</td></tr><tr><td>leanSPHINCS, SHA-256 en lugar de Keccak-256</td><td align="right">128</td><td align="right">7,740</td><td align="right">76.0 s</td><td align="right">0.16 s</td><td align="right">0.51 s</td><td align="right">0.6×</td></tr><tr><td>SHA2-128s</td><td align="right">128</td><td align="right">7,856</td><td align="right">332.4 s</td><td align="right">0.10 s</td><td align="right">0.97 s</td><td align="right">2.8×</td></tr><tr><td>SHA2-192s</td><td align="right">192</td><td align="right">16,224</td><td align="right">651.9 s</td><td align="right">0.17 s</td><td align="right">1.7 s</td><td align="right">4.0×</td></tr><tr><td>SHA2-128f</td><td align="right">128</td><td align="right">17,088</td><td align="right">16.7 s</td><td align="right">0.004 s</td><td align="right">0.05 s</td><td align="right">7.7×</td></tr><tr><td>SHA2-192f</td><td align="right">192</td><td align="right">35,664</td><td align="right">29.6 s</td><td align="right">0.007 s</td><td align="right">0.08 s</td><td align="right">11.3×</td></tr></tbody></table>
+<p>El firmado en Ledger y en servidor son percentiles 90, excepto los conjuntos de SLH-DSA en el Ledger, que firmaron una vez cada uno <sup><a href="#user-content-fn-evidence-site-benchmarks" id="user-content-fnref-evidence-site-benchmarks" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> <sup><a href="#user-content-fn-evidence-bonsai-hardware-wallets" id="user-content-fnref-evidence-bonsai-hardware-wallets" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> <sup><a href="#user-content-fn-evidence-ledger-slh-dsa-sha2" id="user-content-fnref-evidence-ledger-slh-dsa-sha2" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> <sup><a href="#user-content-fn-evidence-ledger-hash-alternatives" id="user-content-fnref-evidence-ledger-hash-alternatives" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>. El trabajo del verificador está modelado <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>.</p>
+<p>Los conjuntos de 128 bits y leanSPHINCS quedan por debajo de nuestro requisito de ancho de hash (véase "¿Por qué valores de hash internos de 160 bits?"). Al nivel de 192 bits, la opción disponible o es impráctica para firmar en una billetera de hardware (192s, unos 11 minutos) o mide más de cuatro veces el tamaño de Bonsai (192f, 35,664 bytes), lo que exigiría el ancho de banda que cada nodo destina a retransmitir y almacenar transacciones. Por lo tanto, intercambiamos algo de ancho de hash por tamaño y velocidad de firmado, y dimensionamos el esquema según la cantidad de firmas que las claves han hecho realmente (véase "Perfiles de firmante y vida útil por clave").</p>
+<h2 id="security-analysis"><a class="hanchor" href="#security-analysis" aria-hidden="true" tabindex="-1">#</a>Análisis de seguridad</h2>
+<p>El objetivo es la infalsificabilidad existencial bajo ataque de mensaje elegido: un atacante que ve firmas sobre mensajes de su elección no puede firmar ningún otro mensaje, mientras la clave se mantiene dentro de su presupuesto de firmas. El objetivo es de 160 bits contra un atacante clásico: una sola conjetura de un falsificador tiene éxito con una probabilidad de aproximadamente 2⁻¹⁶⁰, una probabilidad de 1 en 2.4 billones al año contra el atacante supuesto en "¿Por qué valores de hash internos de 160 bits?".</p>
+<p>SPHINCS+ está demostrado infalsificable, incluso frente a atacantes cuánticos, a partir de unas pocas propiedades de sus funciones hash y de la función pseudoaleatoria que deriva sus secretos <sup><a href="#user-content-fn-sphincs+" id="user-content-fnref-sphincs+-2" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> <sup><a href="#user-content-fn-hk22" id="user-content-fnref-hk22" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>. Aún ninguna demostración cubre esta construcción en su conjunto; el objetivo de diseño es que una falsificación exija romper una de las mismas propiedades. Tres de ellas fijan los parámetros, y cada una está dimensionada para costar 160 bits:</p>
+<ul>
+<li><strong>Ancho de salida (resistencia a segunda preimagen).</strong> Para falsificar, un atacante debe encontrar una nueva entrada cuyo hash sea uno de los valores en los árboles de una clave. Con salidas de 160 bits, eso toma unas <math><msup><mn>2</mn><mn>160</mn></msup></math> tentativas. Toda entrada de hash comienza con la semilla pública de la clave y la dirección propia del hash, de modo que una tentativa solo puede acertar un objetivo, por muchos objetivos que existan <sup><a href="#user-content-fn-hrs16" id="user-content-fnref-hrs16" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup>. FIPS 205 hace la misma suposición sobre SHA-2 truncado <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-3" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. Los mejores ataques publicados sobre SHA-2 solo funcionan sobre versiones reducidas: 45 de las 64 rondas de SHA-256 y 50 de las 80 de SHA-512 <sup><a href="#user-content-fn-krs12" id="user-content-fnref-krs12" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup>.</li>
+<li><strong>Estado interno (DM-SPR).</strong> SHA-2 lee una entrada larga un bloque a la vez y lleva un estado interno acumulado entre bloques. Si la entrada de un atacante alcanza el mismo estado que la del objetivo a mitad de camino, el atacante puede añadir los bloques restantes del objetivo y obtener la misma salida <sup><a href="#user-content-fn-pkc22" id="user-content-fnref-pkc22" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>. Una colisión en un estado de <math><mi>c</mi></math> bits cuesta unas <math><msup><mn>2</mn><mrow><mi>c</mi><mi>/</mi><mn>2</mn></mrow></msup></math>: <math><msup><mn>2</mn><mn>128</mn></msup></math> para SHA-256, por debajo de nuestra meta de <math><msup><mn>2</mn><mn>160</mn></msup></math>. Por eso usamos SHA-512 para todo hash cuya entrada ocuparía más de un bloque de SHA-256 después del bloque de la semilla pública: los nodos de los árboles y la compresión de las claves públicas FORS y de un solo uso. El estado de 512 bits de SHA-512 sitúa una colisión en <math><msup><mn>2</mn><mn>256</mn></msup></math>, 96 bits por encima de la meta. El margen es deliberado: los ataques de colisión ganaron unos 46 bits sobre SHA-0 <sup><a href="#user-content-fn-mp08" id="user-content-fnref-mp08" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup> y 19 bits sobre SHA-1 <sup><a href="#user-content-fn-shambles" id="user-content-fnref-shambles" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>, y los conjuntos de parámetros de SPHINCS+ con SHA-256 para la categoría 5 de NIST perdieron unos 40 bits por su estado interno <sup><a href="#user-content-fn-pkc22" id="user-content-fnref-pkc22-2" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>, razón por la cual FIPS 205 también usa SHA-512 allí <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-4" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. SHA-256 permanece en los pasos de la cadena, las hojas de FORS, la derivación de secretos y el hash de dígitos. Para todo excepto el hash de dígitos, la entrada cabe en un bloque después del bloque de la semilla pública, de modo que el único estado interno previo a la salida está fijado por la semilla pública y el atacante no puede cambiarlo. El primer bloque del hash de dígitos contiene una etiqueta, la semilla pública, la dirección y solo los primeros dos bytes del valor firmado, de modo que un atacante puede alcanzar como máximo 2¹⁶ estados allí, demasiado pocos para hallar una colisión.</li>
+<li><strong>Resistencia del subconjunto objetivo entrelazado (ITSR) del resumen del mensaje.</strong> Cada firma revela una hoja en cada árbol FORS en la posición que su resumen selecciona. El atacante gana al encontrar un mensaje cuyo resumen selecciona una posición y hojas que ya están todas reveladas, posiblemente por firmas anteriores distintas para árboles distintos ("entrelazado") <sup><a href="#user-content-fn-sphincs+" id="user-content-fnref-sphincs+-3" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>. A diferencia de las otras dos propiedades, esta se debilita a medida que la clave firma. La disposición de FORS la mantiene en 160 bits hasta la vida útil de cada perfil, y permite que caiga gradualmente después (véase "Medición de la reutilización de FORS").</li>
+</ul>
+<p>El esquema es tan fuerte como la más débil de estas propiedades. Todo hash de árbol y de cadena toma la semilla pública de la clave, y el resumen toma la clave pública, de modo que una llamada de hash solo puede apuntar a una clave. La cifra por clave es por lo tanto también aproximadamente la probabilidad de que alguna clave de la cadena sea falsificada, siempre que la semilla pública de cada clave sea propia e impredecible y cada clave se mantenga dentro de su presupuesto de firmas (véase «Especificación»). Los valores secretos provienen de las semillas secretas mediante SHA-256 usado como función pseudoaleatoria, y las semillas secretas y los aleatorizadores mediante HMAC-SHA-512, de modo que adivinarlos también cuesta 2¹⁶⁰.</p>
+<p><strong>El resumen del mensaje.</strong> Es el único hash no truncado a 20 bytes. Sigue la disposición de SLH-DSA con SHA-2 <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-5" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>: el aleatorizador va antes del mensaje, y la clave pública se hash junto con él. Un atacante de mensaje elegido por lo tanto no puede predecir qué hojas FORS revelará una firma, ni puede preparar de antemano dos mensajes que compartan un resumen. Un falsificador necesita un resumen nuevo cuyos 212 bits caigan sobre hojas reveladas, que es la cota de ITSR de arriba, no una colisión.</p>
+<p><strong>Lo que no se afirma.</strong> Propiedades frente a un dueño de clave deshonesto, como que una firma verifique para un solo mensaje <sup><a href="#user-content-fn-buff" id="user-content-fnref-buff" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>. Un dueño de clave puede hacer que una firma sea válida para dos mensajes encontrando dos cuyos resúmenes coincidan en los 212 bits que la verificación lee, unas 2¹⁰⁶ de trabajo por búsqueda de colisión genérica, por ancho que sea la primera etapa del resumen. ECDSA, que las salidas transparentes usan hoy, carece también de estas propiedades, y un gasto transparente no las necesita: su salida se compromete con el hash de la clave o el script que pueda gastarla, y el mensaje firmado es un resumen de la transacción completa.</p>
+<p><strong>Atacantes cuánticos.</strong> Las cifras de arriba son clásicas. El algoritmo de Grover halla una preimagen de 160 bits en unas 2⁸⁰ evaluaciones de hash, pero deben ejecutarse en secuencia, de modo que una búsqueda limitada a profundidad D cuesta unas max(2⁸⁰, 2¹⁶⁰/D) evaluaciones en total. FIPS 205 califica sus conjuntos de parámetros con valores de hash de 16 bytes en la categoría 1 de NIST <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-6" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. Los valores de 20 bytes de Bonsai cuestan más de invertir genéricamente, pero no reclama ninguna categoría: la construcción, su poda y sus reglas de firma de un solo uso no han sido analizadas frente a las definiciones de las categorías.</p>
+<p>La construcción se aparta de SLH-DSA en su suma fija de dígitos (véase «Suma fija de dígitos») y en la poda (véase «Poda del hiperaárbol»).</p>
+<h2 id="why-160-bit-internal-hash-values"><a class="hanchor" href="#why-160-bit-internal-hash-values" aria-hidden="true" tabindex="-1">#</a>¿Por qué valores internos de hash de 160 bits?</h2>
+<p>Usamos valores internos de hash de 160 bits. Las alternativas analizadas son 128 y 192 bits.</p>
+<p>Según datos publicados sobre la minería de Bitcoin, un gasto anual de aproximadamente 10 mil millones de dólares produce aproximadamente 2⁹⁵·⁶ invocaciones de SHA-2: aproximadamente 8 mil millones de dólares de electricidad y 2 mil millones de dólares de fabricación de ASIC de reemplazo. Se espera que tanto el costo de la electricidad como el de la fabricación de ASIC disminuyan sustancialmente en las próximas décadas. Considerando una mejora agresiva de 100,000 veces en el costo, y un atacante que gasta 1 billón de dólares al año en dólares de hoy, se obtienen aproximadamente 2¹¹⁸·⁹ invocaciones de SHA-2 al año. Como techo físico también consideramos 2¹³³·⁸ al año: toda la luz solar que llega a la Tierra, gastada con la energía mínima que puede costar una operación de bit <sup><a href="#user-content-fn-evidence-attacker-models" id="user-content-fnref-evidence-attacker-models" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>.</p>
+<p>Frente al atacante supuesto, los valores de 128 bits dejan una probabilidad de aproximadamente 1 en 550 al año, que consideramos inapropiada una vez añadido un margen para el criptoanálisis. Los valores de 160 bits dejan una probabilidad de 1 en 2.4 billones al año frente al atacante supuesto, y de 1 en 76 millones frente al techo físico <sup><a href="#user-content-fn-evidence-attacker-models" id="user-content-fnref-evidence-attacker-models-2" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>.</p>
+<p>Usar valores de 192 bits añade 32 bits de margen ideal de preimagen de objetivo fijo, pero hace crecer la firma más rápido que el ancho: cada valor de hash se alarga un 20%, y cada firma de un solo uso también necesita más cadenas para firmar el valor más largo. En un perfil candidato anterior, la firma creció un 31%, de 8 536 a 11 200 bytes <sup><a href="#user-content-fn-evidence-ledger-width-18x9" id="user-content-fnref-evidence-ledger-width-18x9" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup>.</p>
+<h2 id="choice-of-sha-2"><a class="hanchor" href="#choice-of-sha-2" aria-hidden="true" tabindex="-1">#</a>Elección de SHA-2</h2>
+<p>SHA-512 sirve donde la seguridad depende de DM-SPR (véase «Análisis de seguridad»), y también para el resumen del mensaje, el aleatorizador y la derivación de las semillas secretas, los dos últimos como HMAC-SHA-512. SHA-256 sirve en todo lo demás. SLH-DSA hace la misma división en sus niveles de 192 y 256 bits <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-7" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. Comparamos SHA-2 con las alternativas:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Opción de hash</th><th>Firmado del libro mayor, relativo a SHA-2</th><th>En FIPS 205</th><th>En Zcash hoy</th><th>Conclusión</th></tr></thead><tbody><tr><td><strong>SHA-2 (seleccionado)</strong></td><td>1.00×</td><td>Usado por los conjuntos de SLH-DSA de 192 y 256 bits</td><td>Hashes de bloque, direcciones transparentes, firmas Sprout <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup></td><td>Seleccionado.</td></tr><tr><td>SHAKE256</td><td>4.47×: 74.6 s contra 16.7 s con parámetros 128f <sup><a href="#user-content-fn-evidence-ledger-hash-alternatives" id="user-content-fnref-evidence-ledger-hash-alternatives-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup></td><td>Alternativa estandarizada</td><td>Ninguno</td><td>Rechazado. Sí garantiza su estado interno contra colisiones, pero es mucho más lento en el dispositivo.</td></tr><tr><td>BLAKE2b</td><td>1.33×: 32.45 s contra 24.41 s, en un prototipo anterior de 24 bytes podado 15×10 <sup><a href="#user-content-fn-evidence-ledger-hash-alternatives" id="user-content-fnref-evidence-ledger-hash-alternatives-3" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup></td><td>Fuera</td><td>Digestos de transacción</td><td>Rechazado. Su estado de 512 bits no tiene resistencia a colisiones calificada más allá del hash como un todo, y firma más lento.</td></tr><tr><td>BLAKE3</td><td>0.95×: 23.20 s contra el mismo control y prototipo <sup><a href="#user-content-fn-evidence-ledger-hash-alternatives" id="user-content-fnref-evidence-ledger-hash-alternatives-4" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup></td><td>Fuera</td><td>Derivación de claves del ZIP 2005 <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup></td><td>Rechazado. Su estado de 256 bits limita DM-SPR a 128 bits, por lo que solo podría sustituir a SHA-256 en las cadenas y las hojas.</td></tr><tr><td>BLAKE2s</td><td>0.84× solo como ensamblador escrito a mano; 1.04–1.09× compilado desde Rust <sup><a href="#user-content-fn-evidence-blake2s-vs-sha256" id="user-content-fnref-evidence-blake2s-vs-sha256" data-footnote-ref="" aria-describedby="footnote-label">23</a></sup></td><td>Fuera</td><td>Nullifiers de Sapling, claves de visualización</td><td>Rechazado. Mismo límite de estado de 256 bits, y cualquier ganancia depende de código escrito a mano y del hardware del verificador.</td></tr><tr><td>Keccak-256</td><td>No medido</td><td>Fuera</td><td>Ninguno</td><td>Rechazado. Construido sobre la misma permutación que SHAKE256, la opción más lenta que medimos.</td></tr></tbody></table>
+<p>También se cree que SHA-2 es más barato que Keccak dentro de pruebas de conocimiento cero, lo cual importa si las firmas se prueban más adelante en un SNARK (véase «Tarifa del ancho de banda frente a la verificación»).</p>
+<h2 id="fixed-digit-sum"><a class="hanchor" href="#fixed-digit-sum" aria-hidden="true" tabindex="-1">#</a>Suma de dígitos fija</h2>
+<p>Cada firma de un solo uso convierte el valor que firma en dígitos del 0 al 7, y cada dígito indica cuántos pasos revela la firma a lo largo de su propia cadena de hash. Cualquiera puede tomar un valor revelado y aplicarle hash más veces, de modo que un atacante podría elevar un dígito sin conocer el secreto. El SLH-DSA estándar lo evita con 3 cadenas de suma de control adicionales que avanzan en sentido contrario. Nosotros usamos una regla distinta: el firmante aplica hash al valor con un contador de 4 bytes y reintenta hasta que los dígitos sumen exactamente 232. Un atacante que eleve un dígito debe entonces bajar otro, lo que significa invertir un hash. Es la suma de control mantenida en una constante, de modo que las cadenas de suma de control se eliminan.</p>
+<p>El contador también fuerza a cero el bit superior del valor con hash aplicado, de modo que 53 cadenas de 3 bits transportan el valor de 160 bits en lugar de 54. Aproximadamente uno de cada 4,141 contadores cumple ambas condiciones, unos 1.2 s por firma a lo largo de las 3 capas, asumiendo 0.1 ms por intento <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>. A cambio, cada capa es 76 bytes más pequeña, y el verificador aplica hash 140 veces por capa en lugar de unas 202, porque una suma superior al promedio deja menos pasos para terminar cada cadena.</p>
+<p>Esta construcción es WOTS+C de SPHINCS+C <sup><a href="#user-content-fn-sphincs+c" id="user-content-fnref-sphincs+c" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup>, que la demuestra tan segura como el WOTS+ estándar. leanSPHINCS la usa también como firma de un solo tiempo. Se presentó en el proceso de estandarización de NIST, pero no forma parte de FIPS 205.</p>
+<h2 id="signer-profiles-and-per-key-lifetime"><a class="hanchor" href="#signer-profiles-and-per-key-lifetime" aria-hidden="true" tabindex="-1">#</a>Perfiles de firmante y vida útil por clave</h2>
+<p>La mayoría de las claves firman pocas veces: el 99% de las claves transparentes de Zcash ha firmado como máximo 321 veces <sup><a href="#user-content-fn-evidence-zcash-key-usage" id="user-content-fnref-evidence-zcash-key-usage" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup>. Las claves que más firman, hasta unas 2²⁶ veces, pertenecen a exchanges, pools de minería y fondos, que operan servidores <sup><a href="#user-content-fn-evidence-zcash-key-usage" id="user-content-fnref-evidence-zcash-key-usage-2" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup> <sup><a href="#user-content-fn-evidence-ethereum-key-usage" id="user-content-fnref-evidence-ethereum-key-usage" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup>. Por ello definimos dos perfiles de firmante sobre un mismo formato de firma. Un firmante regular, para billeteras de hardware y teléfonos, poda el hiperárbol. Un firmante de alto volumen, para exchanges, pools de minería y otros servidores muy activos, construye todos los árboles.</p>
+<p>Cada perfil tiene una vida útil: el número de firmas hasta el cual una clave conserva 160 bits de seguridad de FORS. Los conjuntos de parámetros adicionales de SLH-DSA de NIST limitan una clave de la misma manera, a 2²⁴ firmas <sup><a href="#user-content-fn-sp800-230" id="user-content-fnref-sp800-230" data-footnote-ref="" aria-describedby="footnote-label">27</a></sup>. Requerimos al menos 2²¹ firmas para una clave regular y 2²⁸ para una clave de alto volumen, que son los presupuestos de firma de la Especificación. El diseño elegido alcanza 2²¹·⁵, unos 2.9 millones, y 2²⁸·⁸, unos 462 millones <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model-3" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>. Superada su vida útil, una clave pierde seguridad de forma gradual en lugar de fallar.</p>
+<p>Fijamos cada vida útil según la clave más activa dentro de su perfil, no según la más activa entre todas las billeteras. Las claves etiquetadas se atribuyen a una organización conocida, como un exchange, un pool de minería o un fondo. Las claves sin etiquetar no, de modo que la más activa de ellas representa la billetera ordinaria más activa.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Clave</th><th align="right">Firmas</th><th align="right">Bits regulares</th><th align="right">Bits de alto volumen</th></tr></thead><tbody><tr><td>Zcash, clave mediana</td><td align="right">1</td><td align="right">212</td><td align="right">212</td></tr><tr><td>Zcash, percentil 99</td><td align="right">321</td><td align="right">201</td><td align="right">204</td></tr><tr><td>Zcash, percentil 99.99</td><td align="right">9,280</td><td align="right">191</td><td align="right">198</td></tr><tr><td>Zcash, clave más activa en los últimos 12 meses</td><td align="right">414,148</td><td align="right">174</td><td align="right">190</td></tr><tr><td>Zcash, clave sin etiquetar más activa, toda la historia</td><td align="right">467,719</td><td align="right">173</td><td align="right">189</td></tr><tr><td>Zcash, clave más activa de toda la historia (fondo de desarrollo)</td><td align="right">4,171,794</td><td align="right">157</td><td align="right">182</td></tr><tr><td>Ethereum, remitente sin etiquetar más activo, toda la historia</td><td align="right">2,539,805</td><td align="right">161</td><td align="right">184</td></tr><tr><td>Ethereum, remitente más activo en los últimos 12 meses (OKX Hot Wallet 5)</td><td align="right">7,367,942</td><td align="right">151</td><td align="right">180</td></tr><tr><td>Ethereum, pool de minería Ethermine</td><td align="right">45,658,997</td><td align="right">127</td><td align="right">173</td></tr></tbody></table>
+<p>La duración de vida regular cubre todas las claves de Zcash sin etiquetar, con un margen de unas 6 veces. Solo las claves etiquetadas, como la del fondo de desarrollo, la superan, y esas pertenecen al perfil de alto volumen. Las claves por dirección y la autorización compartida de entradas de la misma dirección deberían mantener el uso real muy por debajo de cualquiera de los dos límites.</p>
+<p>Los recuentos de firmas provienen de un escaneo completo de mainnet de Zcash hasta la altura 3,615,768 (2026-11-27), que cubre 9,306,377 claves públicas <sup><a href="#user-content-fn-evidence-zcash-key-usage" id="user-content-fnref-evidence-zcash-key-usage-3" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup>, y de los remitentes de mainnet de Ethereum a lo largo de toda la historia, que cubre 328.4 millones de claves <sup><a href="#user-content-fn-evidence-ethereum-key-usage" id="user-content-fnref-evidence-ethereum-key-usage-2" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup>. Los bits se calculan con la fórmula de «Measuring FORS reuse» <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model-4" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>.</p>
+<p><strong>Los teléfonos comparten el perfil de billetera de hardware.</strong> Un teléfono podría permitirse una porción más grande, pero damos a las billeteras de hardware y a los teléfonos el mismo perfil regular por omisión, a diferencia de leanSPHINCS. Una porción distinta impediría importar en una billetera de hardware una clave generada en un teléfono.</p>
+<h3 id="hypertree-pruning"><a class="hanchor" href="#hypertree-pruning" aria-hidden="true" tabindex="-1">#</a>Poda del hiperárbol</h3>
+<p>Las 2¹⁶ claves de un solo uso del árbol superior tardan unos 3 s en construirse en cuatro vCPU de servidor <sup><a href="#user-content-fn-evidence-site-benchmarks" id="user-content-fnref-evidence-site-benchmarks-2" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>, pero un estimado de 24 minutos en un Ledger Nano S Plus, escalado a partir de la configuración medida de una porción de 2⁹ <sup><a href="#user-content-fn-evidence-bonsai-hardware-wallets" id="user-content-fnref-evidence-bonsai-hardware-wallets-2" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup>. Por ello, un firmante regular fija algunos bits de la posición y firma solo desde posiciones que los tengan. Construye únicamente las partes de los árboles que esas posiciones usan, y reintenta el aleatorizador hasta que el resumen del mensaje seleccione una de ellas.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Capa</th><th align="right">Altura</th><th align="right">Bits podados</th><th align="right">Claves construidas</th><th>Ahorra</th></tr></thead><tbody><tr><td>Superior</td><td align="right">16</td><td align="right">7</td><td align="right">2⁹ de 2¹⁶</td><td>Configuración de claves: 11.1 s en lugar de unos 24 minutos</td></tr><tr><td>Intermedia</td><td align="right">8</td><td align="right">1</td><td align="right">2⁷ de 2⁸</td><td>Tiempo de firmado</td></tr><tr><td>Inferior</td><td align="right">8</td><td align="right">1</td><td align="right">2⁷ de 2⁸</td><td>Tiempo de firmado</td></tr></tbody></table>
+<p>FORS no se poda. Los 9 bits fijos toman 2⁹ = 512 intentos de aleatorizador por firma en promedio, menos de un segundo en un Ledger. La poda tiene cuatro consecuencias:</p>
+<ul>
+<li><strong>La verificación no cambia.</strong> El resultado es una firma ordinaria.</li>
+<li><strong>La raíz se compromete con los nodos derivados.</strong> Un firmante regular no puede calcular los nodos de los subárboles que no construye. Deriva cada hermano que necesita en la ruta hacia la raíz, siete en el árbol superior y uno en cada árbol inferior, a partir de su secreto con una función seudoaleatoria (véase «Especificación»). Un falsificador cuyo mensaje caiga fuera de la porción debe autenticar una posición bajo uno de estos nodos, que nadie puede calcular desde abajo. Las claves de un solo uso de las capas superiores firman raíces que las incluyen. Ninguna demostración publicada cubre este paso.</li>
+<li><strong>La vida útil es más corta.</strong> Las propias firmas de la clave caen en solo 2²³ posiciones, por lo que sus instancias de FORS se reutilizan antes: una clave regular conserva 160 bits hasta 2²¹·⁵ firmas, frente a 2²⁸·⁸ sin podar.</li>
+<li><strong>El dispositivo de firmado debe elegir el aleatorizador por sí mismo.</strong> Un anfitrión que lo eligiera podría buscar una transacción inofensiva y una maliciosa cuyos resúmenes seleccionen la misma posición y las mismas hojas, unos 2¹⁰⁶ de trabajo por búsqueda de colisión, y hacer que el dispositivo firme la inofensiva. Los 512 intentos son lo bastante baratos para que el dispositivo los haga por sí mismo.</li>
+</ul>
+<p><strong>Las claves regulares y las de alto volumen son claves distintas.</strong> La generación de claves aplica un hash del perfil en las semillas secretas, y la raíz de una clave regular se compromete con nodos derivados, de modo que una semilla da una clave pública distinta en cada perfil. Una billetera debe registrar el perfil junto con su semilla para poder recuperar la clave. Dar a ambos perfiles una sola clave exigiría que un firmante regular construyera todo el árbol superior, que es justo lo que la poda evita. Aceptamos esto porque el perfil de alto volumen atiende productos distintos del regular.</p>
+<h3 id="measuring-fors-reuse"><a class="hanchor" href="#measuring-fors-reuse" aria-hidden="true" tabindex="-1">#</a>Medición de la reutilización de FORS</h3>
+<p>A medida que una clave firma, algunas de sus instancias de FORS se eligen más de una vez y exponen más de sus secretos, y un falsificador necesita un mensaje que caiga en una instancia cuyos secretos necesarios estén todos públicos.</p>
+<p>Lo expresamos en bits: 160 bits significa que una única conjetura de un falsificador tiene éxito con probabilidad 2⁻¹⁶⁰. Promediamos sobre la aleatoriedad del firmado, como hace la especificación de SPHINCS+ al elegir sus parámetros <sup><a href="#user-content-fn-sphincs+spec" id="user-content-fnref-sphincs+spec" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup>: la cifra es la probabilidad de falsificación esperada entre las historias de firmado que una clave podría haber tenido.</p>
+<p>Sean h la altura total del hiperárbol, k el número de árboles de FORS en una instancia y a la altura de cada uno de esos árboles. Para una clave que ha firmado N mensajes, sea rᵢ el número de firmas que usaron la posición i, de entre 2ʰ posiciones. Una posición usada r veces ha revelado la hoja elegida de cada árbol con probabilidad 1 − (1 − 2⁻ᵃ)ʳ, y el mensaje de un falsificador que caiga allí necesita que los k árboles estén revelados. Así que</p>
+<p><strong>bits = −log₂ E[ 2⁻ʰ · Σᵢ (1 − (1 − 2⁻ᵃ)^rᵢ)ᵏ ]</strong></p>
+<p>Para un firmante sin podar, este es el término de FORS de la seguridad en bits que la especificación de SPHINCS+ usa para elegir sus parámetros <sup><a href="#user-content-fn-sphincs+spec" id="user-content-fnref-sphincs+spec-2" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup> (Sección 7.1.1). Un firmante sin podar reparte sus firmas uniformemente sobre todas las 2ʰ posiciones. Un firmante que poda p bits usa solo 2ʰ⁻ᵖ de ellas, de modo que las mismas N firmas se acumulan en menos posiciones mientras el mensaje de un falsificador sigue pudiendo caer en cualquier parte. Cada rᵢ usado es entonces binomial con N ensayos y probabilidad 2⁻⁽ʰ⁻ᵖ⁾, y los demás son cero.</p>
+<p>Para la disposición elegida (18 árboles de altura 10, h = 32), con las probabilidades anuales de falsificación por clave frente a los dos atacantes de «¿Por qué valores de hash internos de 160 bits?» <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model-5" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> <sup><a href="#user-content-fn-evidence-attacker-models" id="user-content-fnref-evidence-attacker-models-3" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Perfil, firmas</th><th align="right">Bits</th><th align="right">Atacante supuesto</th><th align="right">Techo físico</th></tr></thead><tbody><tr><td>Regular, 2²¹·⁵ (vida útil)</td><td align="right">160</td><td align="right">1 de 2.4 billones</td><td align="right">1 de 76 millones</td></tr><tr><td>Regular, 2²⁴</td><td align="right">141.6</td><td align="right">1 de 7.2 millones</td><td align="right">1 de 226</td></tr><tr><td>Regular, 2²⁶</td><td align="right">121.0</td><td align="right">1 de 5</td><td align="right">Roto en unos 75 minutos</td></tr><tr><td>De alto volumen, 2²⁸·⁸ (vida útil)</td><td align="right">160</td><td align="right">1 de 2.4 billones</td><td align="right">1 de 76 millones</td></tr><tr><td>De alto volumen, 2³⁰</td><td align="right">153.8</td><td align="right">1 de 32 mil millones</td><td align="right">1 de 1.0 millones</td></tr></tbody></table>
+<p>La seguridad cae más rápido al superar la vida útil regular: ese es el precio de su diseño podado. Frente al atacante supuesto, una clave regular mantiene una probabilidad menor a 1 de 10 millones por año hasta aproximadamente 2²³·⁹ firmas, cinco veces su vida útil.</p>
+<p>Con los presupuestos de firmado, 2²¹ y 2²⁸ firmas, la clave promedio conserva 162.8 bits (regular) y 163.5 bits (alto volumen). Estos son promedios entre claves, y el historial de cada clave difiere: las posiciones que por casualidad se usan con más frecuencia dominan la oportunidad de un falsificador. En una simulación de 100,000 claves por fila, el 0.1% más débil de las claves conserva 158.0 bits (regular) y 161.2 bits (alto volumen) en el presupuesto, y 155.0 y 157.8 bits en la vida útil. Al superar las vidas útiles, las claves convergen en el promedio <sup><a href="#user-content-fn-bonsai-security" id="user-content-fnref-bonsai-security" data-footnote-ref="" aria-describedby="footnote-label">29</a></sup>.</p>
+<h2 id="parameter-selection"><a class="hanchor" href="#parameter-selection" aria-hidden="true" tabindex="-1">#</a>Selección de parámetros</h2>
+<p>Fijamos estos límites y luego elegimos entre los diseños que ningún otro diseño supera:</p>
+<ol>
+<li>Una firma de menos de 8,500 bytes y un resumen de mensaje de a lo sumo 512 bits.</li>
+<li>160 bits de seguridad de FORS hasta 2²¹ firmas para un firmante regular y 2²⁸ para un firmante de alto volumen.</li>
+<li>En un Ledger Nano S Plus, configuración de clave regular dentro de 15 s y 90% de las firmas dentro de 15 s, incluida la transferencia USB.</li>
+<li>En un servidor x86-64 de 4 vCPU sin SHA-NI, configuración de clave de alto volumen dentro de 10 s y firmado dentro de 1 s.</li>
+</ol>
+<p>Entre los diseños que cumplen, elegimos según una tasa fija entre el tamaño de la firma y el trabajo del verificador.</p>
+<h3 id="pricing-bandwidth-against-verification"><a class="hanchor" href="#pricing-bandwidth-against-verification" aria-hidden="true" tabindex="-1">#</a>Ponderar el ancho de banda frente a la verificación</h3>
+<p>Con los objetivos de seguridad fijados y con la configuración de clave y el firmado de la billetera de hardware cerca de sus límites, la compensación restante es entre el tamaño de la firma y el trabajo del verificador. Una cadena de Winternitz más ancha, por ejemplo, hace las firmas más pequeñas pero le cuesta al verificador más hashing.</p>
+<p>Ponderamos el ancho de banda con más peso, porque todos pagan por él. Cada nodo retransmite y almacena cada firma. Cada billetera de hardware transfiere la firma completa por USB o QR. El trabajo del verificador importa en solo dos situaciones, y ninguna está hoy cerca de un límite:</p>
+<ul>
+<li><strong>El peor caso por bloque.</strong> Cada verificación de firma se cobra contra los bytes del gasto que la lleva, de modo que un bloque puede requerir a lo sumo su tamaño dividido por el tamaño de la firma en verificaciones. Incluso un bloque de 8 MB de firmas se verifica en aproximadamente 20–30 ms en una laptop de 8 núcleos. El peor caso también puede acotarse.</li>
+<li><strong>Una prueba futura de verificación de firmas.</strong> Un protocolo posterior podría reemplazar un lote de firmas por una prueba sucinta. En un experimento de SP1 que compara dos perfiles que hacen exactamente esta compensación, el costo de la prueba no mostró diferencias significativas. El costo de la prueba y el lote de equilibrio para la firma de Bonsai no se han medido <sup><a href="#user-content-fn-evidence-sp1-aggregation" id="user-content-fnref-evidence-sp1-aggregation" data-footnote-ref="" aria-describedby="footnote-label">30</a></sup>.</li>
+</ul>
+<p>En lugar de ponderar ambos por igual, usamos una tasa de 2:1: una firma 10% más pequeña vale hasta 20% más de hashing del verificador. El costo de un diseño frente a otro es su cambio relativo en bytes más la mitad de su cambio relativo en hashes del verificador; si es menor que cero, es el mejor diseño. El trabajo del verificador se cuenta en bloques de hash, y un bloque de SHA-512 pesa 1.7 bloques de SHA-256. El diseño elegido necesita 849 de esos bloques, 4.0 veces menos que SHA2-192s <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model-6" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>.</p>
+<p>Mediciones anteriores rechazaron la anchura 16 de Winternitz con esta tasa. En un diseño previo de cuatro capas, la anchura 16 hacía las firmas 11.8% más pequeñas pero necesitaba 33–36% más trabajo del verificador.</p>
+<h3 id="motivation-for-each-parameter"><a class="hanchor" href="#motivation-for-each-parameter" aria-hidden="true" tabindex="-1">#</a>Motivación de cada parámetro</h3>
+<p>Cada límite fija distintos ajustes y, dentro de ellos, cada elección restante intercambia bytes por tiempo de firmado y trabajo del verificador:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Parámetro</th><th>Valor</th><th>Qué lo determina</th></tr></thead><tbody><tr><td>Tamaño del valor del hash</td><td>20 bytes</td><td>Margen de segunda preimagen y DM-SPR; véase «¿Por qué valores internos de hash de 160 bits?»</td></tr><tr><td>Altura de la capa superior</td><td>16</td><td>Vida útil de alto volumen y configuración de clave: las 2¹⁶ claves de un solo uso se construyen en unos 3.1 s en cuatro vCPU, dentro de 10 s. Un Ledger construye una porción de 2⁹ en 11.1 s.</td></tr><tr><td>Número de capas</td><td>3</td><td>Tamaño: cada capa añade una firma de un solo uso de 1,064 bytes más su ruta de autenticación.</td></tr><tr><td>Alturas de las capas inferiores</td><td>8, 8</td><td>Tiempo de firmado. Un firmante regular conserva 2⁷ de las 2⁸ claves de cada árbol inferior.</td></tr><tr><td>FORS</td><td>18 árboles de altura 10</td><td>Con h = 32, cumple ambos objetivos de vida útil, a 3,960 bytes.</td></tr><tr><td>Poda (solo regular)</td><td>7 bits de la capa superior, 1 bit de cada capa inferior</td><td>Tiempo de configuración de clave y de firmado en Ledger, para 512 intentos de randomizador (menos de un segundo) por firma.</td></tr><tr><td>Grinding</td><td>Ninguno</td><td>La búsqueda permitió de 0 a 12 bits; el diseño elegido cumple sus objetivos sin él.</td></tr><tr><td>Firmas de un solo uso</td><td>Ancho de Winternitz 8, 53 cadenas, suma de dígitos 232, contador de 4 bytes</td><td>Véase «Suma de dígitos fija».</td></tr></tbody></table>
+<p><strong>Búsqueda.</strong> Se buscaron 611 millones de configuraciones, cada una un diseño (2 a 4 capas, altura superior de 6 a 19, alturas inferiores de 3 a 9, 10 a 40 árboles FORS de altura 6 a 12) con un nivel de grinding (0 a 12 bits) y una suma de dígitos (188 a 252), a ancho de Winternitz 8 y hashes de 160 bits. Un firmante regular también puede podar hasta 2 bits de cada capa inferior. 38,592 configuraciones pasan todos los límites, abarcando 291 diseños. Un diseño está en la frontera cuando ningún otro es al menos tan bueno en bytes, trabajo del verificador, vida útil regular y tiempo de firmado regular, y mejor en uno. 23 diseños están en la frontera, de 7,792 a 8,496 bytes, y la tasa 2:1 ubica el elegido en primer lugar. Sus vecinos, todos con 53 cadenas:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th align="right">Bytes</th><th>Capas · FORS</th><th>Configuración</th><th align="right">Firmado, percentil 90 (modelo)</th><th align="right">Vida útil regular</th><th align="right">Vida útil de alto volumen</th><th align="right">Hashes del verificador</th><th align="right">Costo 2:1 frente al diseño elegido</th></tr></thead><tbody><tr><td align="right">7,792</td><td>16, 7, 8 · 18×10</td><td>poda inferior 0, 1 · grinding 2 · suma de dígitos 227</td><td align="right">24.9 s</td><td align="right">2²¹·⁶</td><td align="right">2²⁸·²</td><td align="right">863</td><td align="right">+0.53%</td></tr><tr><td align="right"><strong>7,812 (elegido)</strong></td><td>16, 8, 8 · 18×10</td><td>poda inferior 1, 1 · grinding 0 · suma de dígitos 232</td><td align="right">24.8 s</td><td align="right">2²¹·⁵</td><td align="right">2²⁸·⁸</td><td align="right">849</td><td align="right"></td></tr><tr><td align="right">7,852</td><td>16, 8, 8 · 20×9</td><td>poda inferior 0, 1 · grinding 1 · suma de dígitos 230</td><td align="right">24.9 s</td><td align="right">2²¹·⁶</td><td align="right">2²⁸·¹</td><td align="right">859</td><td align="right">+1.08%</td></tr></tbody></table>
+<p>La búsqueda se ejecuta en el banco de trabajo de Bonsai <sup><a href="#user-content-fn-bonsai-workbench" id="user-content-fnref-bonsai-workbench" data-footnote-ref="" aria-describedby="footnote-label">31</a></sup> a partir del mismo modelo que produce las cifras anteriores <sup><a href="#user-content-fn-evidence-bonsai-model" id="user-content-fnref-evidence-bonsai-model-7" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>. La implementación se publica por separado <sup><a href="#user-content-fn-bonsai-code" id="user-content-fnref-bonsai-code" data-footnote-ref="" aria-describedby="footnote-label">32</a></sup>.</p>
+<h2 id="why-choose-a-custom-scheme-over-leansphincs-sphincs-g-or-blincs"><a class="hanchor" href="#why-choose-a-custom-scheme-over-leansphincs-sphincs-g-or-blincs" aria-hidden="true" tabindex="-1">#</a>¿Por qué elegir un esquema propio en lugar de leanSPHINCS, SPHINCS-G o BLINCS?</h2>
+<p><strong>leanSPHINCS.</strong> Su atractivo es una especificación publicada y un análisis de seguridad <sup><a href="#user-content-fn-leansphincs" id="user-content-fnref-leansphincs-2" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>. Pero sus conjuntos de parámetros usan valores de hash de 128 bits, que nuestro modelo de atacante descarta (véase «¿Por qué valores de hash internos de 160 bits?»), y está ajustado para firmas agregadas en una prueba <sup><a href="#user-content-fn-leanvm-aggregation" id="user-content-fnref-leanvm-aggregation" data-footnote-ref="" aria-describedby="footnote-label">33</a></sup> en lugar de enviarse individualmente, por lo que optimiza el trabajo del verificador por encima del tamaño de la firma. Adaptado a nuestra anchura de 160 bits en su ajuste de 2²⁶, más de 30 firmas cada una incluyendo la transferencia USB</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Valores de 160 bits</th><th align="right">Firma</th><th align="right">Preparación de claves</th><th align="right">Firmado, percentil 90</th></tr></thead><tbody><tr><td>Bonsai, perfil regular</td><td align="right">7,812 bytes</td><td align="right">20.3 s</td><td align="right">23.96 s</td></tr><tr><td>leanSPHINCS</td><td align="right">8,388 bytes</td><td align="right">34.3 s</td><td align="right">20.57 s</td></tr><tr><td>leanSPHINCS, FORS en lugar de su bosque WOTS</td><td align="right">9,908 bytes</td><td align="right">33.9 s</td><td align="right">18.89 s</td></tr></tbody></table>
+<p>Las tres filas usan el hashing en ensamblador del firmante anterior. Con el hashing actual en Rust puro, Bonsai tarda 11.10 s en prepararse y 13.08 s en firmar en el percentil 90; leanSPHINCS no se ha vuelto a ejecutar con él.</p>
+<p>Incluso con la misma anchura, leanSPHINCS es 7% más grande y tarda 69% más en prepararse, aunque firma algo más rápido. Su bosque WOTS también depende de una propiedad de la función hash que FIPS 205 no cubre, un argumento de seguridad nuevo, mientras que FORS está estandarizado <sup><a href="#user-content-fn-fips205" id="user-content-fnref-fips205-8" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>. Su variante con FORS es 27% más grande y también más lenta de preparar. leanSPHINCS calcula su vida útil con su propio modelo, de modo que las filas comparan costo, no un nivel de seguridad idéntico.</p>
+<p><strong>SPHINCS-G.</strong> El SPHINCS-G de Project Eleven prepara las posiciones de firma por adelantado y, al momento de firmar, busca aleatorizadores hasta que el hash del mensaje cae en una de ellas <sup><a href="#user-content-fn-sphincs-g" id="user-content-fnref-sphincs-g" data-footnote-ref="" aria-describedby="footnote-label">34</a></sup>. En un Nano S Plus esto redujo el firmado a 0.94 s en la mediana, mientras que el firmante regular de Bonsai tarda 13.08 s en el percentil 90 con su hashing actual <sup><a href="#user-content-fn-evidence-ledger-sphincs-g" id="user-content-fnref-evidence-ledger-sphincs-g" data-footnote-ref="" aria-describedby="footnote-label">35</a></sup>. No lo adoptamos porque:</p>
+<ul>
+<li><strong>Mantiene estado.</strong> Cada posición preparada debe usarse una sola vez y luego retirarse, de modo que la billetera, y cada dispositivo restaurado desde la misma semilla, debe rastrear qué posiciones están gastadas.</li>
+<li><strong>El trabajo se traslada en lugar de reducirse.</strong> Preparar una posición tarda unos 22 s en el dispositivo, de modo que el conjunto de posiciones solo oculta el costo durante una ráfaga de firmas.</li>
+<li><strong>La búsqueda necesita una prueba.</strong> La búsqueda es demasiado lenta para el dispositivo, de modo que la computadora host la ejecuta. Un host que elige el aleatorizador puede encontrar una transacción inocua y una maliciosa con el mismo hash del mensaje con un trabajo de aproximadamente 2⁹⁸ a 2¹⁰², por debajo de un objetivo de 128 bits. SPHINCS-G cierra esto con un STARK que el dispositivo verifica, lo cual, con una vida útil de 2³⁰, toma 15.06 s y una prueba de 167 KB por firma <sup><a href="#user-content-fn-sphincs-g" id="user-content-fnref-sphincs-g-2" data-footnote-ref="" aria-describedby="footnote-label">34</a></sup>. El análisis de seguridad de este paso aún no está publicado.</li>
+</ul>
+<p>Su firma medida, de 10,165 bytes, también es 30% más grande que la de Bonsai.</p>
+<p><strong>BLINCS.</strong> BLINCS es un esquema de estilo SPHINCS construido sobre BLAKE3 <sup><a href="#user-content-fn-blincs" id="user-content-fnref-blincs" data-footnote-ref="" aria-describedby="footnote-label">36</a></sup>. Su suite BLINCS-48-X produce firmas de 3,990 bytes, aproximadamente la mitad del tamaño de Bonsai, y apunta a 128 bits hasta 2⁴⁸ firmas por clave. Como Bonsai, usa firmas de un solo uso con una suma de dígitos fija <sup><a href="#user-content-fn-sphincs+c" id="user-content-fnref-sphincs+c-2" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup>, de modo que su trabajo de verificación es constante. También mantiene casi todas las llamadas al hash dentro de una sola compresión con clave mediante la semilla pública. No lo adoptamos porque:</p>
+<ul>
+<li><strong>Su tamaño menor proviene del objetivo de seguridad más bajo.</strong> Usa valores hash de 128 bits, por debajo de lo que permite nuestro modelo de atacante (véase «¿Por qué valores hash internos de 160 bits?»). También usa una anchura de Winternitz de 64, que intercambia hashing por bytes: una de sus claves de un solo uso toma 1,323 pasos de hash, y una de las nuestras toma 371.</li>
+<li><strong>BLAKE3 limita DM-SPR a 128 bits.</strong> BLAKE3 transporta un valor de encadenamiento de 256 bits entre bloques, y comprimir una clave pública de un solo uso de 352 bytes abarca seis bloques. Una colisión en ese valor de encadenamiento cuesta entonces aproximadamente 2¹²⁸, sin margen por encima de su propio objetivo (véase «Elección de SHA-2»).</li>
+<li><strong>Su verificador hace aproximadamente cuatro veces el hashing.</strong> Una verificación toma unas 3,400 compresiones de BLAKE3, frente a 849 bloques de hash para Bonsai. Con nuestra tasa de 2:1, reducir a la mitad la firma no compensa tanto hashing adicional (véase «Tarificación del ancho de banda frente a la verificación»).</li>
+</ul>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Implementación de referencia</h1>
+<p>El repositorio de Bonsai <sup><a href="#user-content-fn-bonsai-code" id="user-content-fnref-bonsai-code-2" data-footnote-ref="" aria-describedby="footnote-label">32</a></sup> contiene una implementación en Rust con vectores de prueba de referencia.</p>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>Referencias</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Notas al pie</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Información sobre BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" y "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-fips205">
+<p><a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205: Stateless Hash-Based Digital Signature Standard. National Institute of Standards and Technology, agosto de 2024.</a> <a href="#user-content-fnref-fips205" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-fips205-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-fips205-3" data-footnote-backref="" aria-label="Back to reference 2-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-fips205-4" data-footnote-backref="" aria-label="Back to reference 2-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-fips205-5" data-footnote-backref="" aria-label="Back to reference 2-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-fips205-6" data-footnote-backref="" aria-label="Back to reference 2-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-fips205-7" data-footnote-backref="" aria-label="Back to reference 2-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-fips205-8" data-footnote-backref="" aria-label="Back to reference 2-8" class="data-footnote-backref">↩<sup>8</sup></a></p>
+</li>
+<li id="user-content-fn-sphincs+">
+<p><a href="https://eprint.iacr.org/2019/1086">Daniel J. Bernstein, Andreas Hülsing, Stefan Kölbl, Ruben Niederhagen, Joost Rijneveld y Peter Schwabe. "The SPHINCS+ Signature Framework". ACM CCS 2019.</a> <a href="#user-content-fnref-sphincs+" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-sphincs+-2" data-footnote-backref="" aria-label="Back to reference 3-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-sphincs+-3" data-footnote-backref="" aria-label="Back to reference 3-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-fips180">
+<p><a href="https://csrc.nist.gov/pubs/fips/180-4/upd1/final">FIPS 180-4: Secure Hash Standard (SHS). National Institute of Standards and Technology, agosto de 2015.</a> <a href="#user-content-fnref-fips180" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-fips198">
+<p><a href="https://csrc.nist.gov/pubs/fips/198-1/final">FIPS 198-1: The Keyed-Hash Message Authentication Code (HMAC). National Institute of Standards and Technology, julio de 2008.</a> <a href="#user-content-fnref-fips198" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-leansphincs">
+<p><a href="https://github.com/leanEthereum/leanVM/blob/e92bc9308e08a8aeca361c4b10c29153d168264f/doc/lean_sphincs/main.tex">Especificación de leanSPHINCS. Repositorio leanVM, doc/lean_sphincs/main.tex, commit e92bc93.</a> <a href="#user-content-fnref-leansphincs" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-leansphincs-2" data-footnote-backref="" aria-label="Back to reference 6-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-site-benchmarks">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/site-benchmarks">Firmado de Bonsai, SLH-DSA y leanSPHINCS en un Ledger Nano S Plus y un servidor x86-64. Repositorio valargroup/sphincs-evidence, site-benchmarks/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-site-benchmarks" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-site-benchmarks-2" data-footnote-backref="" aria-label="Back to reference 7-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-bonsai-hardware-wallets">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/bonsai-hardware-wallets">Bonsai en billeteras de hardware: Ledger Nano S Plus, Ledger Flex y Keystone 3. Repositorio valargroup/sphincs-evidence, bonsai-hardware-wallets/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-bonsai-hardware-wallets" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-bonsai-hardware-wallets-2" data-footnote-backref="" aria-label="Back to reference 8-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-ledger-slh-dsa-sha2">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/ledger-slh-dsa-sha2">Firmado de SLH-DSA-SHA2-192f y SHA2-128s en un Ledger Nano S Plus. Repositorio valargroup/sphincs-evidence, ledger-slh-dsa-sha2/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-ledger-slh-dsa-sha2" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-evidence-ledger-hash-alternatives">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/ledger-hash-alternatives">BLAKE2b, BLAKE3 y SHAKE256 contra SHA-2 en un Ledger Nano S Plus. Repositorio valargroup/sphincs-evidence, ledger-hash-alternatives/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-ledger-hash-alternatives" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-ledger-hash-alternatives-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-evidence-ledger-hash-alternatives-3" data-footnote-backref="" aria-label="Back to reference 10-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-evidence-ledger-hash-alternatives-4" data-footnote-backref="" aria-label="Back to reference 10-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-bonsai-model">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/bonsai-model">Cifras del modelo de Bonsai: vidas útiles, seguridad de claves reales, modelo de tiempos de Ledger y trabajo del verificador. Repositorio valargroup/sphincs-evidence, bonsai-model/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-bonsai-model" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-bonsai-model-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-evidence-bonsai-model-3" data-footnote-backref="" aria-label="Back to reference 11-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-evidence-bonsai-model-4" data-footnote-backref="" aria-label="Back to reference 11-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-evidence-bonsai-model-5" data-footnote-backref="" aria-label="Back to reference 11-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-evidence-bonsai-model-6" data-footnote-backref="" aria-label="Back to reference 11-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-evidence-bonsai-model-7" data-footnote-backref="" aria-label="Back to reference 11-7" class="data-footnote-backref">↩<sup>7</sup></a></p>
+</li>
+<li id="user-content-fn-hk22">
+<p><a href="https://eprint.iacr.org/2022/346">Andreas Hülsing y Mikhail Kudinov. "Recovering the Tight Security Proof of SPHINCS+". ASIACRYPT 2022.</a> <a href="#user-content-fnref-hk22" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-hrs16">
+<p><a href="https://eprint.iacr.org/2015/1256">Andreas Hülsing, Joost Rijneveld y Fang Song. "Mitigating Multi-Target Attacks in Hash-based Signatures". PKC 2016.</a> <a href="#user-content-fnref-hrs16" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-krs12">
+<p><a href="https://eprint.iacr.org/2011/286">Dmitry Khovratovich, Christian Rechberger y Alexandra Savelieva. "Bicliques for Preimages: Attacks on Skein-512 and the SHA-2 family". FSE 2012.</a> <a href="#user-content-fnref-krs12" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-pkc22">
+<p><a href="https://eprint.iacr.org/2022/1061">Ray Perlner, John Kelsey y David Cooper. "Breaking Category Five SPHINCS+ with SHA-256". PQCrypto 2022.</a> <a href="#user-content-fnref-pkc22" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-pkc22-2" data-footnote-backref="" aria-label="Back to reference 15-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-mp08">
+<p><a href="https://iacr.org/archive/fse2008/50860017/50860017.pdf">Stéphane Manuel y Thomas Peyrin. "Collisions on SHA-0 in One Hour". FSE 2008.</a> <a href="#user-content-fnref-mp08" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-shambles">
+<p><a href="https://eprint.iacr.org/2020/014">Gaëtan Leurent y Thomas Peyrin. "SHA-1 is a Shambles: First Chosen-Prefix Collision on SHA-1 and Application to the PGP Web of Trust". USENIX Security 2020.</a> <a href="#user-content-fnref-shambles" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-buff">
+<p><a href="https://eprint.iacr.org/2020/1525">Cas Cremers, Samed Düzlü, Rune Fiedler, Marc Fischlin y Christian Janson. "BUFFing signature schemes beyond unforgeability and the case of post-quantum signatures". IEEE Symposium on Security and Privacy 2021.</a> <a href="#user-content-fnref-buff" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-evidence-attacker-models">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/attacker-models">Modelos de atacante: probabilidad anual de falsificación por clave. Repositorio valargroup/sphincs-evidence, attacker-models/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-attacker-models" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-attacker-models-2" data-footnote-backref="" aria-label="Back to reference 19-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-evidence-attacker-models-3" data-footnote-backref="" aria-label="Back to reference 19-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-ledger-width-18x9">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/ledger-width-18x9">Valores de hash de 192 bits contra 160 bits con una disposición de 18×9 en un Ledger Nano S Plus. Repositorio valargroup/sphincs-evidence, ledger-width-18x9/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-ledger-width-18x9" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf">Zcash Protocol Specification (Especificación del Protocolo Zcash), versión 2025.6.2 [NU6.1] o posterior</a> <a href="#user-content-fnref-protocol" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2005">
+<p><a href="/zip/2005/">ZIP 2005: Ironwood Quantum Recoverability</a> <a href="#user-content-fnref-zip-2005" data-footnote-backref="" aria-label="Back to reference 22" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-evidence-blake2s-vs-sha256">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/blake2s-vs-sha256">BLAKE2s contra SHA-256 en un Ledger Nano S Plus, QEMU, x86-64 y Apple M4 Max. Repositorio valargroup/sphincs-evidence, blake2s-vs-sha256/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-blake2s-vs-sha256" data-footnote-backref="" aria-label="Back to reference 23" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-sphincs+c">
+<p><a href="https://eprint.iacr.org/2022/778">Andreas Hülsing, Mikhail Kudinov, Eyal Ronen y Eylon Yogev. "SPHINCS+C: Compressing SPHINCS+ With (Almost) No Cost". IEEE Symposium on Security and Privacy 2023.</a> <a href="#user-content-fnref-sphincs+c" data-footnote-backref="" aria-label="Back to reference 24" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-sphincs+c-2" data-footnote-backref="" aria-label="Back to reference 24-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-zcash-key-usage">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/key-lifetime-usage">Uso de claves transparentes de Zcash a lo largo de su vida útil: un escaneo completo de mainnet hasta la altura 3,615,768. Repositorio valargroup/sphincs-evidence, key-lifetime-usage/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-zcash-key-usage" data-footnote-backref="" aria-label="Back to reference 25" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-zcash-key-usage-2" data-footnote-backref="" aria-label="Back to reference 25-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-evidence-zcash-key-usage-3" data-footnote-backref="" aria-label="Back to reference 25-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-ethereum-key-usage">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/ethereum-key-usage">Uso de claves de envío de Ethereum a lo largo de su vida útil: cada transacción de mainnet hasta 2026-11-30. Repositorio valargroup/sphincs-evidence, ethereum-key-usage/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-ethereum-key-usage" data-footnote-backref="" aria-label="Back to reference 26" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-evidence-ethereum-key-usage-2" data-footnote-backref="" aria-label="Back to reference 26-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-sp800-230">
+<p><a href="https://csrc.nist.gov/pubs/sp/800/230/ipd">NIST SP 800-230 (Initial Public Draft): Additional SLH-DSA Parameter Sets for Limited Signature Use Cases. National Institute of Standards and Technology, 2026.</a> <a href="#user-content-fnref-sp800-230" data-footnote-backref="" aria-label="Back to reference 27" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-sphincs+spec">
+<p><a href="https://sphincs.org/data/sphincs+-r3.1-specification.pdf">Jean-Philippe Aumasson, Daniel J. Bernstein, Ward Beullens, Christoph Dobraunig, Maria Eichlseder, Scott Fluhrer, Stefan-Lukas Gazdag, Andreas Hülsing, Panos Kampanakis, Stefan Kölbl, Tanja Lange, Martin M. Lauridsen, Florian Mendel, Ruben Niederhagen, Christian Rechberger, Joost Rijneveld, Peter Schwabe y Bas Westerbaan. "SPHINCS+: Submission to the NIST post-quantum project, v.3.1". Junio de 2022.</a> <a href="#user-content-fnref-sphincs+spec" data-footnote-backref="" aria-label="Back to reference 28" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-sphincs+spec-2" data-footnote-backref="" aria-label="Back to reference 28-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-bonsai-security">
+<p><a href="https://github.com/valargroup/bonsai/blob/995e708f43a783520e0f7beb462ad314f01eabf3/docs/security.md">Notas de seguridad de Bonsai: qué está demostrado, vidas útiles de firmado y claves con mala suerte. Repositorio valargroup/bonsai, docs/security.md, commit 995e708.</a> <a href="#user-content-fnref-bonsai-security" data-footnote-backref="" aria-label="Back to reference 29" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-evidence-sp1-aggregation">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/sp1-aggregation">Agregación de firmas SP1: el cruce de ancho de banda. Repositorio valargroup/sphincs-evidence, sp1-aggregation/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-sp1-aggregation" data-footnote-backref="" aria-label="Back to reference 30" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bonsai-workbench">
+<p><a href="https://bonsai.zakura.com/lab/#search">Banco de trabajo de Bonsai: búsqueda de disposiciones y modelo de tiempos.</a> <a href="#user-content-fnref-bonsai-workbench" data-footnote-backref="" aria-label="Back to reference 31" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bonsai-code">
+<p><a href="https://github.com/valargroup/bonsai/tree/995e708f43a783520e0f7beb462ad314f01eabf3">Bonsai: especificación e implementación de referencia. Repositorio valargroup/bonsai, commit 995e708.</a> <a href="#user-content-fnref-bonsai-code" data-footnote-backref="" aria-label="Back to reference 32" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-bonsai-code-2" data-footnote-backref="" aria-label="Back to reference 32-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-leanvm-aggregation">
+<p><a href="https://github.com/leanEthereum/leanVM/blob/e92bc9308e08a8aeca361c4b10c29153d168264f/README.md#leansphincs-aggregation">leanVM: agregación de leanSPHINCS. Repositorio leanVM, README, commit e92bc93.</a> <a href="#user-content-fnref-leanvm-aggregation" data-footnote-backref="" aria-label="Back to reference 33" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-sphincs-g">
+<p><a href="https://research.projecteleven.com/articles/sphincs-g-benchmarks">Project Eleven. "Benchmarking SPHINCS-like signatures on hardware wallets and MPC".</a> <a href="#user-content-fnref-sphincs-g" data-footnote-backref="" aria-label="Back to reference 34" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-sphincs-g-2" data-footnote-backref="" aria-label="Back to reference 34-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-evidence-ledger-sphincs-g">
+<p><a href="https://github.com/valargroup/sphincs-evidence/tree/1ff39bf6527c42b4d593db7d86d516ac81a29a03/ledger-sphincs-g">Firmado en línea y recarga de ranuras de SPHINCS-G en un Ledger Nano S Plus. Repositorio valargroup/sphincs-evidence, ledger-sphincs-g/, commit 1ff39bf.</a> <a href="#user-content-fnref-evidence-ledger-sphincs-g" data-footnote-backref="" aria-label="Back to reference 35" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-blincs">
+<p><a href="https://github.com/servil-software-factory/blincs/blob/b348a51aa387896d6179d0b14c11d142db7a6a4b/SPEC.md">BLINCS: firmas sin estado basadas en hash sobre BLAKE3. Especificación de BLINCS-48-X, borrador 0.6.0. Repositorio servil-software-factory/blincs, SPEC.md, commit b348a51.</a> <a href="#user-content-fnref-blincs" data-footnote-backref="" aria-label="Back to reference 36" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
