@@ -9,7 +9,7 @@ const meta: Meta<typeof DraftPreview> = {
 export default meta;
 type Story = StoryObj<typeof DraftPreview>;
 
-/** Drop a Markdown file on the canvas, or open one with the link: the
+/** Drop a Markdown file on the canvas, open one, or paste a link: the
  *  story becomes the document page. A file of another type shows the
  *  message. */
 export const Empty: Story = {
