@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     metadataBase: new URL(ORIGIN),
     title: {
         default: SITE,
-        template: `%s · ${SITE}`,
+        template: `${SITE}: %s`,
     },
     description: "Unofficial explorer for Zcash Improvement Proposals: rendered ZIPs, open PRs, implementations, and network upgrade timelines.",
     openGraph: {
