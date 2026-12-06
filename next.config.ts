@@ -21,6 +21,11 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 const irohBuild = fs.existsSync("public/iroh")
     ? fs.readdirSync("public/iroh").find((name) => fs.existsSync(`public/iroh/${name}/zipreader_iroh.js`))
     : undefined;
+/* The worker that converts reStructuredText on the preview page
+ * (src/lib/rst.ts); `pnpm build:rst` builds it. */
+const rstBuild = fs.existsSync("public/rst")
+    ? fs.readdirSync("public/rst").find((name) => fs.existsSync(`public/rst/${name}/worker.js`))
+    : undefined;
 const nextConfig: NextConfig = {
     output: "export",
     trailingSlash: true,
@@ -41,6 +46,7 @@ const nextConfig: NextConfig = {
         NEXT_PUBLIC_UPSTREAM_COMMIT: process.env.ZIPS_UPSTREAM_COMMIT || "unknown",
         NEXT_PUBLIC_SYNC_TIME: process.env.ZIPS_SYNC_TIME || new Date().toISOString(),
         NEXT_PUBLIC_IROH_MODULE: irohBuild ? `/iroh/${irohBuild}/zipreader_iroh.js` : "",
+        NEXT_PUBLIC_RST_WORKER: rstBuild ? `/rst/${rstBuild}/worker.js` : "",
     },
 };
 

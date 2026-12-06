@@ -7,7 +7,7 @@ import PreviewHeader from "@/components/preview-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { localizeHref, type Locale } from "@/i18n/config";
-import { isMarkdown, renderDraft, type DraftLinks } from "@/lib/draft";
+import { isDraft, renderDraft, type DraftLinks } from "@/lib/draft";
 import { LinkError, isLink, linkAddress, linkSource, loadLink, type LinkErrorKind, type LinkSource } from "@/lib/link";
 import { addDraft, useLocalDrafts } from "@/lib/local-drafts";
 import { cn } from "@/lib/utils";
@@ -58,7 +58,7 @@ export default function DraftPreview({ links }: {
     const open = useCallback(async (file: File) => {
         const id = ++latest.current;
         typed.current = false;
-        if (!isMarkdown(file.name)) {
+        if (!isDraft(file.name)) {
             setBusy(false);
             setError("unsupported");
             setRefused((n) => n + 1);
@@ -214,7 +214,7 @@ export default function DraftPreview({ links }: {
         {asking ? linkField : (<p className="m-0 flex min-h-9 items-center justify-center text-[0.9375rem] text-muted-foreground">
           <span>{sentence}</span>
         </p>)}
-        <input ref={input} type="file" accept=".md" hidden onChange={(e) => {
+        <input ref={input} type="file" accept=".md,.rst" hidden onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = "";
             if (file)

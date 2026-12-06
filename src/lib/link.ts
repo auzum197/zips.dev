@@ -1,4 +1,4 @@
-import { isMarkdown, renderDraft, type Draft, type DraftLinks } from "./draft";
+import { draftType, isDraft, renderDraft, type Draft, type DraftLinks } from "./draft";
 
 export const LINK_PARAM = "url";
 export const MAX_LINK_BYTES = 2 * 1024 * 1024;
@@ -63,7 +63,7 @@ export function linkSource(text: string): LinkSource {
     catch {
         throw new LinkError("unsupported");
     }
-    if (!isMarkdown(name))
+    if (!isDraft(name))
         throw new LinkError("unsupported");
     return { given: url.href, url: rawUrl(url), name };
 }
@@ -124,7 +124,7 @@ export async function fetchLink(source: LinkSource): Promise<File> {
         catch (e) {
             throw e instanceof LinkError ? e : new LinkError("offline", e);
         }
-        return new File(parts, source.name, { type: "text/markdown" });
+        return new File(parts, source.name, { type: draftType(source.name) });
     }
     finally {
         clearTimeout(timer);
