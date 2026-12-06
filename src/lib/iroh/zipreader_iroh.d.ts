@@ -80,20 +80,6 @@ export interface InitOutput {
     readonly sendnode_ticket_hash: (a: number, b: number, c: number) => void;
     readonly start: () => void;
     readonly ring_core_0_17_14__bn_mul_mont: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly __wasm_bindgen_func_elem_12597: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_12599: (a: number, b: number, c: number, d: number) => void;
-    readonly __wasm_bindgen_func_elem_4354: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_6250: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_7452: (a: number, b: number, c: number) => void;
-    readonly __wasm_bindgen_func_elem_12493: (a: number, b: number) => void;
-    readonly __wasm_bindgen_func_elem_6107: (a: number, b: number) => void;
-    readonly __wasm_bindgen_func_elem_6869: (a: number, b: number) => void;
-    readonly __wasm_bindgen_func_elem_6903: (a: number, b: number) => void;
-    readonly __wbindgen_export: (a: number, b: number) => number;
-    readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_export3: (a: number) => void;
-    readonly __wbindgen_export4: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_export5: (a: number, b: number) => void;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
     readonly __wbindgen_start: () => void;
 }

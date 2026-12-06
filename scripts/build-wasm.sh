@@ -15,7 +15,7 @@ wasm-bindgen wasm/target/wasm32-unknown-unknown/release/zipreader_iroh.wasm \
   --out-dir "$tmp" --target web --weak-refs
 
 node -e 'const ts = require("typescript"), fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, ts.transpileModule(fs.readFileSync(f, "utf8"), { compilerOptions: { removeComments: true, target: "esnext", module: "esnext" } }).outputText);' "$tmp/zipreader_iroh.js"
-perl -0pi -e 's{/\*.*?\*/\n?}{}gs; s{\n{3,}}{\n\n}g; s{^\n+}{}' "$tmp/zipreader_iroh.d.ts"
+perl -0pi -e 's{/\*.*?\*/\n?}{}gs; s{^\s*readonly __w(asm_bindgen_func_elem|bindgen_export)\w*:.*\n}{}mg; s{\n{3,}}{\n\n}g; s{^\n+}{}' "$tmp/zipreader_iroh.d.ts"
 
 hash=$(cat "$tmp/zipreader_iroh.js" "$tmp/zipreader_iroh_bg.wasm" | shasum -a 256 | cut -c1-12)
 rm -rf public/iroh

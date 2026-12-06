@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { chromium, firefox, webkit, type BrowserContext, type Page } from "playwright-core";
 
 const base = (process.argv[2] ?? "http://localhost:3000").replace(/\/$/, "");
 const shots = process.env.SHOTS;
@@ -29,6 +29,7 @@ fn main() {}
 const file = (name: string, text: string) => ({ name, mimeType: "text/markdown", buffer: Buffer.from(text) });
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+const receiverBrowser = process.env.RECEIVER === "webkit" ? await webkit.launch() : process.env.RECEIVER === "firefox" ? await firefox.launch() : browser;
 let failed = false;
 try {
     const iroh = (page: Page) => {
@@ -55,7 +56,7 @@ try {
         }));
     };
     const receive = async (link: string): Promise<{ context: BrowserContext; page: Page; requests: string[] }> => {
-        const context = await browser.newContext();
+        const context = await receiverBrowser.newContext();
         const page = await context.newPage();
         const requests = iroh(page);
         await page.goto(link);
@@ -176,6 +177,8 @@ catch (e) {
     console.error("FAIL:", e);
 }
 finally {
+    if (receiverBrowser !== browser)
+        await receiverBrowser.close();
     await browser.close();
 }
 process.exit(failed ? 1 : 0);

@@ -53,7 +53,7 @@ export default function DraftView({ links, shared = false }: {
                     router.replace(localizeHref("/preview/files/", locale));
                     return;
                 }
-                const next = await renderDraft(record.name, await record.file.text(), links);
+                const next = await renderDraft(record.name, new TextDecoder().decode(record.data), links);
                 if (current)
                     setDraft(next);
             }

@@ -8,9 +8,10 @@ use std::{
 use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
 use iroh::{
+    defaults::prod,
     endpoint::{presets, Connection},
     protocol::Router,
-    Endpoint, SecretKey,
+    Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr,
 };
 use iroh_blobs::{
     api::remote::GetProgressItem,
@@ -71,7 +72,8 @@ impl SendNode {
         secret_key: Option<Vec<u8>>,
         on_event: Option<Function>,
     ) -> Result<SendNode> {
-        let mut builder = Endpoint::builder(presets::N0);
+        let mut builder =
+            Endpoint::builder(presets::N0).relay_mode(RelayMode::Custom(relay_map()));
         if let Some(key) = secret_key {
             let key: [u8; 32] = key
                 .try_into()
@@ -282,7 +284,7 @@ impl SendNode {
         let connection = self
             .router
             .endpoint()
-            .connect(ticket.addr().clone(), iroh_blobs::ALPN)
+            .connect(without_root_dots(ticket.addr()), iroh_blobs::ALPN)
             .await
             .map_err(|e| anyhow!("no connection to the sender: {e}"))?;
         self.connections
@@ -389,6 +391,37 @@ async fn request_progress(
             }
         }
     }
+}
+
+fn without_root_dot(url: &RelayUrl) -> RelayUrl {
+    let Some(host) = url.host_str() else {
+        return url.clone();
+    };
+    let Some(short) = host.strip_suffix('.') else {
+        return url.clone();
+    };
+    url.as_str()
+        .replacen(host, short, 1)
+        .parse()
+        .unwrap_or_else(|_| url.clone())
+}
+
+fn without_root_dots(addr: &EndpointAddr) -> EndpointAddr {
+    EndpointAddr::from_parts(
+        addr.id,
+        addr.addrs.iter().map(|transport| match transport {
+            TransportAddr::Relay(url) => TransportAddr::Relay(without_root_dot(url)),
+            other => other.clone(),
+        }),
+    )
+}
+
+fn relay_map() -> RelayMap {
+    prod::default_relay_map()
+        .urls::<Vec<RelayUrl>>()
+        .iter()
+        .map(without_root_dot)
+        .collect()
 }
 
 fn set(target: &Object, key: &str, value: &JsValue) {
