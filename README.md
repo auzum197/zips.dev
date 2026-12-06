@@ -35,9 +35,11 @@ pnpm dev         # search won't work in dev (no pagefind assets); everything els
 pnpm build       # sync + next build + pagefind → out/
 pnpm start       # preview the static export (pnpm dlx serve out)
 pnpm storybook   # component workbench at http://localhost:6006
-pnpm build:wasm  # wasm/ (Rust) → public/iroh/: the iroh node of the share link
+pnpm build:wasm  # wasm/ (Rust) → public/iroh/: the iroh node of the share link; without it the site builds, and a share fails
 pnpm test:e2e http://localhost:3000   # share link between two browsers; needs the network
 ```
+
+`pnpm build:wasm` needs Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen-cli` 0.2.129, and a clang that can target wasm32 (on macOS: `brew install llvm`). The deploy workflow builds the module; it is not in the repository.
 
 Every component has its own story file next to it (`src/components/*.stories.tsx`, `src/components/ui/*.stories.tsx`). Mock data lives in `src/lib/fixtures.ts`.
 

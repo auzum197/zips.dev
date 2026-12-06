@@ -19,8 +19,7 @@ perl -0pi -e 's{/\*.*?\*/\n?}{}gs; s{\n{3,}}{\n\n}g; s{^\n+}{}' "$tmp/zipreader_
 
 hash=$(cat "$tmp/zipreader_iroh.js" "$tmp/zipreader_iroh_bg.wasm" | shasum -a 256 | cut -c1-12)
 rm -rf public/iroh
-mkdir -p "public/iroh/$hash" src/lib/iroh
+mkdir -p "public/iroh/$hash"
 cp "$tmp/zipreader_iroh.js" "$tmp/zipreader_iroh_bg.wasm" "public/iroh/$hash/"
 cp "$tmp/zipreader_iroh.d.ts" src/lib/iroh/zipreader_iroh.d.ts
-printf 'export const IROH_MODULE = "/iroh/%s/zipreader_iroh.js";\n' "$hash" > src/lib/iroh/module.ts
 ls -l "public/iroh/$hash"

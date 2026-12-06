@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
 
@@ -17,6 +18,9 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
  *     modules. The grammars get their ids first, from their own
  *     range, so the ids of the other modules keep their length.
  */
+const irohBuild = fs.existsSync("public/iroh")
+    ? fs.readdirSync("public/iroh").find((name) => fs.existsSync(`public/iroh/${name}/zipreader_iroh.js`))
+    : undefined;
 const nextConfig: NextConfig = {
     output: "export",
     trailingSlash: true,
@@ -36,6 +40,7 @@ const nextConfig: NextConfig = {
     env: {
         NEXT_PUBLIC_UPSTREAM_COMMIT: process.env.ZIPS_UPSTREAM_COMMIT || "unknown",
         NEXT_PUBLIC_SYNC_TIME: process.env.ZIPS_SYNC_TIME || new Date().toISOString(),
+        NEXT_PUBLIC_IROH_MODULE: irohBuild ? `/iroh/${irohBuild}/zipreader_iroh.js` : "",
     },
 };
 

@@ -1,11 +1,11 @@
 import { isMarkdown } from "./draft";
 import { loadNodeKey, saveNodeKey } from "./drafts-store";
-import { IROH_MODULE } from "./iroh/module";
 import type { SendNode } from "./iroh/zipreader_iroh";
 
 const CONNECT_TIMEOUT_MS = 30_000;
 const TRANSFER_TIMEOUT_MS = 60_000;
 const LOCK_NAME = "zipreader-share";
+const IROH_MODULE = process.env.NEXT_PUBLIC_IROH_MODULE;
 export const MAX_SHARE_BYTES = 16 * 1024 * 1024;
 
 export type ShareErrorKind = "unreachable" | "transfer" | "unsupported";
@@ -51,6 +51,8 @@ type IrohModule = typeof import("./iroh/zipreader_iroh");
 let loaded: Promise<IrohModule> | undefined;
 function loadIroh(): Promise<IrohModule> {
     loaded ??= (async () => {
+        if (!IROH_MODULE)
+            throw new Error("the iroh module is not built");
         const iroh: IrohModule = await import(/* webpackIgnore: true */ IROH_MODULE);
         await iroh.default();
         return iroh;
