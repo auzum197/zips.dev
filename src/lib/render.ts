@@ -21,7 +21,7 @@ import rehypeStringify from "rehype-stringify";
 import temml from "temml";
 import { fromHtml } from "hast-util-from-html";
 import { visit } from "unist-util-visit";
-import type { ElementContent, Root as HastRoot } from "hast";
+import type { Element, ElementContent, Root as HastRoot } from "hast";
 import type {
     Paragraph,
     PhrasingContent,
@@ -275,20 +275,53 @@ export function wordCount(html: string): number {
     const text = stripTags(html);
     return text ? text.split(/\s+/).length : 0;
 }
-function mathToHast(node: { type: string; value?: unknown }): ElementContent {
+// Punctuation directly after an inline formula moves into the formula. A
+// formula wider than the measure fills the line and scrolls, and loose
+// punctuation would wrap to a line of its own below it.
+function remarkMathPunctuation(): Transformer<MdastRoot> {
+    return (tree) => {
+        visit(tree, "inlineMath", (node, index, parent) => {
+            const next = parent?.children[(index ?? 0) + 1];
+            if (next?.type !== "text")
+                return;
+            const m = /^[.,;:!?]+(?=\s|$)/.exec(next.value);
+            if (!m)
+                return;
+            next.value = next.value.slice(m[0].length);
+            node.data = { ...node.data, punctuation: m[0] } as typeof node.data;
+        });
+    };
+}
+function mathToHast(node: { type: string; value?: unknown; data?: unknown }): ElementContent[] {
     const tex = String(node.value ?? "");
+    const punctuation = (node.data as { punctuation?: string } | undefined)?.punctuation;
     try {
-        return fromHtml(temml.renderToString(tex, { displayMode: node.type === "math" }), {
+        const math = fromHtml(temml.renderToString(tex, { displayMode: node.type === "math" }), {
             fragment: true,
-        }).children[0] as ElementContent;
+        }).children[0] as Element;
+        if (punctuation) {
+            const mtext: Element = {
+                type: "element",
+                tagName: "mtext",
+                properties: {},
+                children: [{ type: "text", value: punctuation }],
+            };
+            // in the row that holds the formula, so that the browser sets it
+            // after the last symbol also when the formula overflows
+            const only = math.children.length === 1 ? math.children[0] : undefined;
+            const row = only?.type === "element" && only.tagName === "mrow" ? only : math;
+            row.children.push(mtext);
+        }
+        return [math];
     }
     catch {
-        return {
+        const src: ElementContent = {
             type: "element",
             tagName: "code",
             properties: { className: ["math-src"] },
             children: [{ type: "text", value: `$${tex}$` }],
         };
+        return punctuation ? [src, { type: "text", value: punctuation }] : [src];
     }
 }
 function rehypeHeadingAnchorLabels(): Transformer<HastRoot> {
@@ -382,6 +415,7 @@ function mdProcessor(highlight: Pluggable) {
         .use(remarkGfm)
         .use(remarkZipDeflists)
         .use(remarkMath)
+        .use(remarkMathPunctuation)
         .use(remarkRehype, {
         allowDangerousHtml: true,
         handlers: {
