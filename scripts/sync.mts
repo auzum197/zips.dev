@@ -7,7 +7,7 @@ import yaml from "js-yaml";
 import { upstreamRefs, type LinkContext } from "../src/lib/links";
 import { loadEnv } from "./env.mjs";
 import { splitDiff } from "./patches.mjs";
-import { DOC_RE, docSlug, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
+import { DOC_RE, docSlug, entryFiles, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
 import { RenderError, documentFields, extractHeadings, normalizeStatus, one, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "../src/lib/render";
 import { docutilsRst, docutilsVersion } from "./render-docutils.mjs";
 import { shikiAll } from "./render-shiki.mjs";
@@ -60,6 +60,7 @@ interface WatchedPull {
     number: number;
     label: string;
     note?: string;
+    files?: string[];
 }
 const loadYaml = <T,>(p: string): T => (yaml.load(fs.readFileSync(path.join(ROOT, "data", p), "utf8")) as T | null) ?? ({} as T);
 const upgradesYaml = loadYaml<UpgradesFile>("upgrades.yaml");
@@ -78,6 +79,8 @@ const watchedPulls: WatchedPull[] = (loadYaml<SourcesFile>("sources.yaml").pulls
         throw new Error(`sync: sources.yaml id ${p.id} needs a positive integer "number"`);
     if (typeof p.label !== "string" || p.label === "")
         throw new Error(`sync: sources.yaml ${p.repo}#${p.number} needs a label`);
+    if (p.files !== undefined && (!Array.isArray(p.files) || p.files.length === 0 || p.files.some((f) => typeof f !== "string")))
+        throw new Error(`sync: sources.yaml ${p.repo}#${p.number} needs "files" as a list of file paths`);
     return p as WatchedPull;
 });
 {
@@ -531,6 +534,16 @@ async function main(): Promise<void> {
         catch {
             files = null;
         }
+        /* An entry with `files` shows those files only, and its counts are
+         * the counts of those files. */
+        const all = files;
+        files = files && entryFiles(files, source.files);
+        for (const name of all && source.files ? source.files : [])
+            if (!files?.some((f) => f.filename === name))
+                console.warn(`sync: ${repo}#${number} does not change ${name}: correct "files" of its entry in data/sources.yaml`);
+        const counts = files && source.files
+            ? { additions: files.reduce((n, f) => n + f.additions, 0), deletions: files.reduce((n, f) => n + f.deletions, 0), changedFiles: files.length }
+            : { additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changedFiles: pr.changed_files ?? 0 };
         await fillPatches(repo, number, files);
         noteBlobs(repo, number, files);
         const small = !files || (files.length <= 20 && files.every((f) => (f.patch ?? "").length < 400000));
@@ -547,9 +560,7 @@ async function main(): Promise<void> {
             headRef: pr.head?.ref ?? "",
             headRepo: pr.head?.repo?.full_name ?? null,
             headSha: pr.head?.sha ?? null,
-            additions: pr.additions ?? 0,
-            deletions: pr.deletions ?? 0,
-            changedFiles: pr.changed_files ?? 0,
+            ...counts,
             bodyExcerpt: stripTags(String(pr.body ?? "")).slice(0, 300),
             zipRefs: [],
             draftRefs: [],
