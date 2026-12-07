@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
+import { entryFiles, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
 
 const origins = ["valargroup/zips"];
 const bonsai = { filename: "zips/draft-valargroup-bonsai.md", status: "added", sha: "aaa", title: "Bonsai: A Signature Scheme" };
@@ -38,4 +38,11 @@ test("a file that is not a document has no match", () => {
 test("a pull request with a document left keeps its page", () => {
     assert.equal(noDocumentLeft([{ filename: ".github/workflows/render.yml", status: "modified" }]), true);
     assert.equal(noDocumentLeft([{ filename: "zips/draft-other.md", status: "added" }]), false);
+});
+
+test("an entry with files shows those files only", () => {
+    const files = [{ filename: ".github/workflows/render.yml" }, { filename: "zips/draft-signature.md" }, { filename: "zips/draft-wallet.md" }];
+    assert.deepEqual(entryFiles(files, ["zips/draft-wallet.md"]), [{ filename: "zips/draft-wallet.md" }]);
+    assert.deepEqual(entryFiles(files), files);
+    assert.deepEqual(entryFiles(files, ["zips/draft-other.md"]), []);
 });

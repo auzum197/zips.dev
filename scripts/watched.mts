@@ -69,3 +69,9 @@ export function matchUpstream(file: WatchedFile, origins: Array<string | null>, 
 /** True when a pull request has no document left to show. */
 export const noDocumentLeft = (kept: Array<{ filename: string; status: string }>): boolean =>
     !kept.some((f) => f.status !== "removed" && DOC_RE.test(f.filename));
+
+/** The files of a watched pull request that its entry shows. An entry with
+ *  `files` in data/sources.yaml shows those files only: a stacked pull
+ *  request also has the documents of the pull request below it. */
+export const entryFiles = <T extends { filename: string }>(files: T[], only?: string[]): T[] =>
+    only ? files.filter((f) => only.includes(f.filename)) : files;
