@@ -32,6 +32,12 @@ test("Markdown definition lists, heading labels and formulas are rendered", asyn
     assert.match(doc.html, /<dl>\s*<dt>Term<\/dt>\s*<dd>The meaning of <math/);
 });
 
+test("punctuation after an inline formula moves into the formula", async () => {
+    const doc = await renderDocument("let\n\n$a = b$.\n\nThen $x^2$, $y$ and $z$ are set.\n", { format: "md", links, highlight: shikiAll });
+    assert.match(doc.html, /<p><math><mrow><mi>a<\/mi><mo>=<\/mo><mi>b<\/mi><mtext>\.<\/mtext><\/mrow><\/math><\/p>/);
+    assert.match(doc.html, /<\/msup><mtext>,<\/mtext><\/math> <math><mi>y<\/mi><\/math> and <math><mi>z<\/mi><\/math> are set\./);
+});
+
 test("a reStructuredText document goes through the given converter", async () => {
     let seen = "";
     const doc = await renderDocument("::\n\n  ZIP: 2\n  Title: T\n\nBody with $x_1$ and `ZIP 200 <zip-0200>`_.\n", {
