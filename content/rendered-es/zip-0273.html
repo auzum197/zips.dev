@@ -1,0 +1,769 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminología</h1>
+<p>Las palabras clave "DEBE (MUST)", "NO DEBE (MUST NOT)", "DEBERÍA (SHOULD)", "NO DEBERÍA (SHOULD NOT)" y "PUEDE (MAY)" de este documento deben interpretarse como se describe en el BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> cuando, y solo cuando, aparecen en mayúsculas.</p>
+<p>Los términos "Mainnet", "Testnet" y "Regtest" deben interpretarse como se describe en la Zcash Protocol Specification (Especificación del Protocolo Zcash) <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>.</p>
+<ul>
+<li><strong>Bonsai</strong>: el esquema de firma basado en hash especificado en el ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>. Este documento usa sus claves públicas, firmas y verificación, y no define ninguna de ellas.</li>
+<li><strong>PQ</strong>: post-cuántico.</li>
+<li><strong>Legacy</strong>: una entrada, salida, script o moneda transparente tal como existe antes de esta propuesta, autorizada mediante ECDSA.</li>
+<li><strong>Salida PQ</strong>: una entrada de la lista de salidas PQ de una transacción. Contiene un valor, un formato, un esquema y un compromiso. No es un script.</li>
+<li><strong>Entrada PQ</strong>: una entrada de la lista de entradas PQ de una transacción. Gasta una moneda PQ.</li>
+<li><strong>Moneda</strong>: una salida no gastada. Una moneda es una moneda legacy o una moneda PQ, según la lista que la creó. Esto es su <strong>kind</strong>.</li>
+<li><strong>Body</strong>: el script al que una salida PQ se compromete y que un gasto de ella revela y ejecuta. Es la contraparte de un script de canje P2SH.</li>
+<li><strong>Compromiso</strong>: el hash de un body, tal como lo define el formato de la salida.</li>
+<li><strong>Formato</strong>: un byte en una salida PQ que selecciona cómo se lee y se gasta la salida: el hash y la longitud del compromiso, y las reglas de gasto.</li>
+<li><strong>Esquema</strong>: un byte en una salida PQ que selecciona, dentro de un formato, qué esquema de firma usan las verificaciones de firma de su body.</li>
+<li><strong>Script de entrada</strong>: el script en los datos de autorización de una entrada PQ. Empuja los argumentos del gasto y luego el body.</li>
+<li><strong>Verificación</strong>: una ejecución de un opcode de verificación de firma PQ con una firma no vacía.</li>
+</ul>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Resumen</h1>
+<p>Este ZIP propone una salida transparente post-cuántica que se gasta con una firma basada en hash en lugar de ECDSA. Especifica cómo se integra el esquema de firma Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-2" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> en el protocolo de Zcash.</p>
+<p>Una salida PQ es una entrada tipada de 42 bytes en una lista propia dentro del bundle transparente de una transacción v7 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Nombra su formato y su esquema de firma, y se compromete al script que puede gastarla con un hash BLAKE2b-256 de 32 bytes. Se definen un formato y un esquema: el formato 0 con el esquema 1, Bonsai. Un gasto revela el script comprometido, que verifica firmas con tres opcodes propios bajo reglas que acotan el trabajo de verificación de un bloque por el tamaño del bloque.</p>
+<p>Este ZIP también especifica los cambios en los digestos de transacciones, las reglas de consenso, los límites de tamaño, cómo se aplica la regla de comisión existente, un receptor de dirección unificada que transporta un destino PQ, y un elemento de Unified Incoming Viewing Key que permite a una billetera de solo lectura encontrar pagos a tales receptores. Las salidas transparentes legacy siguen siendo válidas y se gastan como se hace hoy.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivación</h1>
+<p>Los gastos transparentes se autorizan con firmas ECDSA. Una computadora cuántica suficientemente capaz podría derivar una clave privada ECDSA a partir de su clave pública y firmar un gasto. Un receptor que quiera una autoridad de gasto que sobreviva a esto no tiene hoy ninguna opción transparente.</p>
+<p>El ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-3" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> propone un esquema de firma dimensionado para este uso y deja su integración en el protocolo a una propuesta separada: formatos de transacción, scripts, codificaciones de dirección, comisiones y límites. Esta es esa propuesta.</p>
+<p>La integración tiene tres objetivos más allá de transportar una firma más grande:</p>
+<ul>
+<li><strong>Un pago que nadie podría gastar se rechaza en el momento en que se hace.</strong> Una salida P2SH no muestra nada de cómo se gastará hasta el gasto. Si el identificador de un esquema PQ viviera dentro de un redeem script, una salida que nombrara un esquema indefinido sería aceptada, y el error solo surgiría cuando el receptor no pudiera gastarla. Aquí el formato y el esquema están en la salida, de modo que un validador rechaza un par indefinido en la transacción que la crea, mientras el emisor todavía retiene los fondos.</li>
+<li><strong>Las reglas antiguas nunca leen una salida PQ como otra cosa.</strong> Una salida PQ no es un script, así que no hay nada que las reglas de script legacy puedan ejecutar y nada que un script de entrada vacío pueda satisfacer.</li>
+<li><strong>El trabajo de verificación de un bloque permanece acotado por su tamaño.</strong> Un gastador puede escribir un script legacy que haga que un nodo verifique una misma firma muchas veces. Con firmas de 7.812 bytes, un nodo podría entonces tener que hacer mucho más hashing para verificar un bloque de lo que el tamaño del bloque sugeriría.</li>
+</ul>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Implicaciones de privacidad</h1>
+<ul>
+<li>Las salidas PQ son transparentes. Sus valores, sus gastos y los enlaces entre ellas son públicos de forma permanente, exactamente igual que las salidas transparentes legacy. Un pago blindado sigue siendo la opción privada, y nada aquí cambia los protocolos blindados.</li>
+<li>Una salida PQ se distingue de una salida legacy, y su formato y su esquema son visibles cuando se crea. Mientras pocas partes usen salidas PQ, usar una es en sí mismo algo identificatorio.</li>
+<li>Un gasto revela el cuerpo. Un cuerpo con varias claves, un umbral o un timelock revela esa política en el momento del gasto, como lo hace un redeem script P2SH.</li>
+<li>Una billetera que sigue el cuerpo de clave única de este ZIP usa una clave por dirección. Las salidas pagadas a la misma dirección quedan enlazadas por su compromiso idéntico, igual que las salidas a una dirección legacy.</li>
+<li>Una Unified Incoming Viewing Key que transporta receptores PQ permite a su poseedor reconocer cada pago a esos receptores, y los enlaza como pertenecientes a una misma cuenta. Los pagos en sí ya son públicos.</li>
+<li>Las firmas Bonsai pueden revelar, tras unas pocas firmas de una misma clave, cuál de sus dos perfiles de firmante usa la clave. Véanse las Privacy Implications del ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-4" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</li>
+</ul>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requisitos</h1>
+<ul>
+<li>Un receptor puede recibir fondos transparentes que solo una firma Bonsai puede gastar. Ninguna firma ECDSA, por sí sola o en combinación, puede gastarlos.</li>
+<li>Una salida cuyo formato y esquema ninguna regla define es inválida en la transacción que la crea.</li>
+<li>El software que no implementa este ZIP rechaza toda transacción que cree o gaste una salida PQ. Nunca la trata como gastable bajo otras reglas.</li>
+<li>El número de verificaciones de firma PQ que un bloque puede requerir es como máximo el tamaño del bloque en bytes dividido por <math><mrow><mi>𝖲</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗎</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mtext>,</mtext></mrow></math>, sin importar cómo estén escritos sus scripts.</li>
+<li>Las salidas transparentes legacy, y las transacciones que solo las usan, conservan su validez y sus reglas.</li>
+<li>Una billetera puede ofrecer un destino PQ en una dirección unificada, por sí solo o junto a un receptor Orchard.</li>
+<li>Se puede dar a una billetera de solo lectura los destinos PQ que necesita para encontrar pagos, sin ninguna clave que pueda gastarlos.</li>
+<li>Una dirección derivada de una clave es recuperable a partir de esa clave sola.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>No requisitos</h1>
+<ul>
+<li>Retirar o restringir las salidas transparentes ECDSA.</li>
+<li>Mover los destinos de flujos de financiamiento u otros destinos exigidos por consenso a salidas PQ.</li>
+<li>Derivar claves Bonsai a partir de la frase semilla de una billetera, y cómo una billetera genera direcciones por adelantado y las busca al recuperarse. El ZIP 333 especifica la derivación de claves y receptores y qué receptores debe vigilar una billetera al restaurar desde su semilla <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>.</li>
+<li>El protocolo entre una billetera y un dispositivo de firma.</li>
+<li>Scripts que requieren firmas de más de un esquema. Los ejemplos incluyen scripts que requieren firmas tanto Bonsai como ECDSA, y scripts multifirma que combinan Bonsai con un futuro esquema de firma PQ.</li>
+<li>Una firma que autorice varias entradas que comparten una clave.</li>
+<li>Una codificación de dirección independiente para un solo destino PQ. Este ZIP especifica solo el receptor de dirección unificada.</li>
+<li>Receptores PQ en una Unified Full Viewing Key.</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Especificación</h1>
+<h2 id="overview"><a class="hanchor" href="#overview" aria-hidden="true" tabindex="-1">#</a>Descripción general</h2>
+<p>Esta sección no es normativa.</p>
+<pre><code>Transparent bundle, effecting data (in the transaction identifier)
+  legacy inputs, legacy outputs               unchanged
+  PQ inputs, vector of:   prevout (36 bytes)  nSequence (4 bytes)
+  PQ outputs, vector of:  value (8 bytes)  format (1 byte)  scheme (1 byte)  commitment (32 bytes)
+
+Transparent bundle, authorizing data
+  legacy input records                        unchanged
+  one record per PQ input, in input order:  sighashInfo (01 00)  input script = arguments, then the body
+</code></pre>
+<p>La salida dice qué reglas aplican, y el cuerpo dice quién puede gastar. Para pagar a un destino PQ, un emisor escribe una salida PQ que lleva el compromiso del destino. Para gastarla, el propietario revela el cuerpo como el último push del script de entrada, precedido por las firmas que el cuerpo pide. Un validador comprueba que el hash del cuerpo sea el compromiso y lo ejecuta.</p>
+<h2 id="constants"><a class="hanchor" href="#constants" aria-hidden="true" tabindex="-1">#</a>Constantes</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Nombre</th><th align="right">Valor</th><th>Significado</th></tr></thead><tbody><tr><td><math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖥</mi><mi>𝗈</mi><mi>𝗋</mi><mi>𝗆</mi><mi>𝖺</mi><mi>𝗍</mi><mn>𝟢</mn></mrow></math></td><td align="right">0</td><td>El único formato definido</td></tr><tr><td><math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗌</mi><mi>𝖺</mi><mi>𝗂</mi></mrow></math></td><td align="right">1</td><td>Bonsai, el único esquema definido en el formato 0</td></tr><tr><td><math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖮</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">42</td><td>Tamaño de una salida PQ codificada</td></tr><tr><td><math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗆</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">32</td><td>Tamaño de un compromiso de formato 0</td></tr><tr><td><math><mrow><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi><mi>𝖪</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">40</td><td>Tamaño de una clave pública Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-5" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup></td></tr><tr><td><math><mrow><mi>𝖲</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗎</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">7,812</td><td>Tamaño de una firma Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-6" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup></td></tr><tr><td><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖢</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝗌</mi></mrow></math></td><td align="right">20</td><td>Máximo de comprobaciones con una firma no vacía en una entrada PQ</td></tr><tr><td><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖠</mi><mi>𝗋</mi><mi>𝗀</mi><mi>𝗎</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">7,812</td><td>Argumento más grande que un script de entrada puede hacer push</td></tr><tr><td><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">174,080</td><td>Script de entrada más grande (170 KiB)</td></tr><tr><td><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖡</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">10,000</td><td>Cuerpo más grande</td></tr><tr><td><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td><td align="right">1,048,576</td><td>Tamaño total máximo de los elementos en ambas pilas (1 MiB)</td></tr><tr><td><math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖠</mi><mi>𝖼</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝖧</mi><mi>𝖾</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗁</mi><mi>𝗍</mi></mrow></math></td><td align="right">Altura de activación de NU8</td><td>Véase [Deployment]</td></tr></tbody></table>
+<p>Una actualización de red futura puede aumentar <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mtext>,</mtext></mrow></math> <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖠</mi><mi>𝗋</mi><mi>𝗀</mi><mi>𝗎</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mtext>,</mtext></mrow></math> <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖡</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mtext>,</mtext></mrow></math> y <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> para el formato 0. También puede aumentar el límite de 1,000 pushes en [Input script], el límite de 1,000 elementos entre las pilas principal y alterna, y el límite de 201 operaciones en [Evaluation]. Estos aumentos preservan la codificación de la salida, el compromiso del script y la evaluación de los gastos que ya cumplen estos límites.</p>
+<p>Una actualización puede aumentar por separado el límite de 520 bytes sobre los elementos que el cuerpo hace push en [Evaluation] y el límite de operandos de 520 bytes en [Legacy item size]. Aumentar el límite de operandos requiere reevaluar cuántos datos puede copiar, aplicar hash o de otro modo procesar un solo opcode.</p>
+<p>Una actualización puede aumentar <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖢</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝗌</mi></mrow></math> conservando el término <math><mrow><mrow><mi>𝖿</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>L</mi><mi>/</mi><mrow><mi>𝖲</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗎</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> en [Check budget]. También debe tener en cuenta el efecto en [Signature operation count]. Aumentar <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖢</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝗌</mi></mrow></math> puede incrementar el conteo de operaciones de firma cobrado por una entrada PQ incluso cuando ejecuta el mismo número de comprobaciones. Un bloque que antes cumplía el límite de 20,000 operaciones de firma podría, por lo tanto, excederlo bajo las nuevas reglas.</p>
+<p><code>OP_CHECKPQSIG</code> es el opcode <code>0xba</code>, <code>OP_CHECKPQSIGVERIFY</code> es <code>0xbb</code> y <code>OP_CHECKPQSIGADD</code> es <code>0xbc</code>. Estos son los <strong>opcodes de comprobación PQ</strong>.</p>
+<p><math><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow></math> es la función hash de FIPS 180-4 <sup><a href="#user-content-fn-fips180" id="user-content-fnref-fips180" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>. <math><mrow><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>p</mi><mo separator="true">,</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es BLAKE2b con una salida de 32 bytes, personalización <math><mi>p</mi></math> y entrada <math><mi>x</mi><mtext>,</mtext></math> como se usa en ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-2" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>.</p>
+<h2 id="pq-outputs"><a class="hanchor" href="#pq-outputs" aria-hidden="true" tabindex="-1">#</a>Salidas PQ</h2>
+<p>Una salida PQ se codifica como:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Bytes</th><th>Nombre</th><th>Tipo de datos</th><th>Descripción</th></tr></thead><tbody><tr><td><code>8</code></td><td><code>value</code></td><td><code>int64</code></td><td>El valor de la salida en zatoshi, little-endian.</td></tr><tr><td><code>1</code></td><td><code>format</code></td><td><code>uint8</code></td><td>El formato de la salida.</td></tr><tr><td><code>1</code></td><td><code>scheme</code></td><td><code>uint8</code></td><td>El esquema de firma dentro del formato.</td></tr><tr><td><code>32</code></td><td><code>commitment</code></td><td><code>byte[32]</code></td><td>El compromiso con el cuerpo.</td></tr></tbody></table>
+<p>Los pares definidos son:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th align="right"><code>format</code></th><th align="right"><code>scheme</code></th><th>Esquema de firma</th><th><code>commitment</code></th></tr></thead><tbody><tr><td align="right">0</td><td align="right">1</td><td>Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-7" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup></td><td><math><mrow><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑𝙸𝙿𝟸𝟽𝟹𝚂𝚌𝚛𝚒𝚙𝚝"</mtext><mo separator="true">,</mo><mrow><mi>𝖻</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></td></tr></tbody></table>
+<p>Todo otro par queda indefinido. Una transacción que contiene una salida PQ con un par indefinido es inválida. Un ZIP posterior puede definir más esquemas en el formato 0, o más formatos.</p>
+<p>El <code>value</code> de una salida PQ DEBE (MUST) estar en el rango de <math><mn>0</mn></math> a <math><mrow><mi>𝖬</mi><mi>𝖠</mi><mi>𝖷</mi><mi>_</mi><mi>𝖬</mi><mi>𝖮</mi><mi>𝖭</mi><mi>𝖤</mi><mi>𝖸</mi></mrow></math> inclusive.</p>
+<p>El compromiso es el hash BLAKE2b-256 de los bytes del cuerpo exactamente, con la personalización "ZcashIP273Script". Nada en una salida PQ o en las reglas para crearla restringe el cuerpo, que no se conoce hasta que la salida se gasta.</p>
+<h2 id="the-v7-transparent-bundle"><a class="hanchor" href="#the-v7-transparent-bundle" aria-hidden="true" tabindex="-1">#</a>El paquete transparente v7</h2>
+<p>Las entradas y salidas PQ ocurren solo en el paquete transparente v7 (tipo 0, variante 0). "Transparent Bundle" en ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-3" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> define el orden de los campos, los conteos, el lock time y los registros de autorización. El <code>scriptSig</code> de una entrada PQ es su script de entrada, como se define en [Input script].</p>
+<h3 id="input-script"><a class="hanchor" href="#input-script" aria-hidden="true" tabindex="-1">#</a>Script de entrada</h3>
+<p>Un script de entrada PQ consiste de 1 a 1,000 operaciones de push. Cada push DEBE (MUST) usar la codificación más corta para el elemento que hace push. <code>OP_RESERVED</code> (<code>0x50</code>) es inválido en posición de opcode. El byte <code>0x50</code> puede aparecer dentro de los datos push.</p>
+<p>El push final provee el cuerpo. Todos los push precedentes proveen los argumentos, en orden. El script codificado, incluyendo todas las codificaciones de push y excluyendo su prefijo de longitud <code>compactSize</code>, DEBE (MUST) ser de a lo más <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> bytes.</p>
+<p>Cada argumento DEBE (MUST) ser de a lo más <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖠</mi><mi>𝗋</mi><mi>𝗀</mi><mi>𝗎</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> bytes. El cuerpo DEBE (MUST) ser de a lo más <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖡</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> bytes. Ambos límites se aplican a los bytes de datos del elemento push.</p>
+<h3 id="outpoints-and-coin-kinds"><a class="hanchor" href="#outpoints-and-coin-kinds" aria-hidden="true" tabindex="-1">#</a>Outpoints y clases de moneda</h3>
+<p>ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-4" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> asigna a las salidas legacy y PQ un espacio de outpoints compartido, con las salidas legacy primero.</p>
+<p>Cada salida, al crearse, se convierte en una moneda de la clase de su lista: una moneda legacy o una moneda PQ. Una moneda PQ tiene un valor, un formato, un esquema y un compromiso, y ningún script.</p>
+<p>Salvo la entrada de outpoint nulo de una transacción coinbase pre-v7, cada entrada transparente legacy DEBE (MUST) gastar una moneda legacy. Cada entrada PQ DEBE (MUST) gastar una moneda PQ. Una transacción que viole cualquiera de estas reglas es inválida.</p>
+<p>Bajo la numeración compartida de ZIP 248, el índice de salida por sí solo no identifica la clase de moneda. Un validador busca la salida referenciada y comprueba que su clase coincida con la clase de la entrada que gasta.</p>
+<p>Las reglas de que un outpoint debe referirse a una moneda no gastada, y de que ninguna moneda se gasta dos veces, se aplican a las entradas PQ igual que a las entradas legacy, sobre el único conjunto de monedas.</p>
+<h3 id="value-pool-delta"><a class="hanchor" href="#value-pool-delta" aria-hidden="true" tabindex="-1">#</a>Delta del pool de valor</h3>
+<p>Ambas clases de moneda pertenecen al mismo pool de valor de la cadena transparente. La sección "Transparent Bundle" de ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-5" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> define el delta combinado del pool de valor.</p>
+<h3 id="transaction-lock-time"><a class="hanchor" href="#transaction-lock-time" aria-hidden="true" tabindex="-1">#</a>Lock time de la transacción</h3>
+<p>Las reglas de finalidad en "Transaction lock time" de ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-6" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> cubren ambas listas de entradas. Un cuerpo evalúa <code>OP_CHECKLOCKTIMEVERIFY</code> <sup><a href="#user-content-fn-bip-0065" id="user-content-fnref-bip-0065" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> contra el <code>lock_time</code> de la transacción y el <code>nSequence</code> de la entrada PQ.</p>
+<h2 id="digests"><a class="hanchor" href="#digests" aria-hidden="true" tabindex="-1">#</a>Digests</h2>
+<p>"Transparent Digests" en ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-7" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> define los compromisos con los efectos PQ (T.3.0d), los datos de autorización (A.1.0c) y las monedas gastadas (S.4b). Para una entrada PQ, use el "Variant 0 Signature Digest" con <code>bundleType = 0</code>, <code>bundleVariant = 0</code> y el contexto de la entrada PQ en S.7. Todo firmante de variante 0 se compromete a las monedas PQ gastadas mediante S.4b.</p>
+<h2 id="signed-message"><a class="hanchor" href="#signed-message" aria-hidden="true" tabindex="-1">#</a>Mensaje firmado</h2>
+<p>Una firma para una entrada PQ es una firma Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-8" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> sobre el mensaje</p>
+<p><math><mrow><mi>M</mi><mo>=</mo><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝗇</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖼</mi><mi>𝗍</mi><mi>𝗑</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖽</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗍</mi></mrow></mrow></math></p>
+<p>donde:</p>
+<ul>
+<li><math><mrow><mi>𝖽</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗍</mi></mrow></math> es el digest de firma de la entrada, como se define en [Digests];</li>
+<li><math><mrow><mi>𝖼</mi><mi>𝗍</mi><mi>𝗑</mi></mrow></math> es el contexto de firma: la cadena ASCII <code>ZCASH/PQ/OUT/</code>, luego el nombre de la red, luego el byte <code>format</code> y el byte <code>scheme</code> de la moneda PQ que se gasta;</li>
+<li><math><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝗇</mi></mrow></math> es la longitud de <math><mrow><mi>𝖼</mi><mi>𝗍</mi><mi>𝗑</mi></mrow></math> en bytes, como un byte.</li>
+</ul>
+<p>El nombre de la red es <code>main</code> en Mainnet, <code>test</code> en Testnet y <code>regtest</code> en Regtest. Para el formato 0 y el esquema 1:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Red</th><th><math><mrow><mrow><mi>𝗅</mi><mi>𝖾</mi><mi>𝗇</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖼</mi><mi>𝗍</mi><mi>𝗑</mi></mrow></mrow></math> (hex)</th></tr></thead><tbody><tr><td>Mainnet</td><td><code>13 5a434153482f50512f4f55542f6d61696e 00 01</code></td></tr><tr><td>Testnet</td><td><code>13 5a434153482f50512f4f55542f74657374 00 01</code></td></tr><tr><td>Regtest</td><td><code>16 5a434153482f50512f4f55542f72656774657374 00 01</code></td></tr></tbody></table>
+<h2 id="spending-a-pq-output"><a class="hanchor" href="#spending-a-pq-output" aria-hidden="true" tabindex="-1">#</a>Gastar una salida PQ</h2>
+<p>Una entrada PQ es válida solo si su <code>scriptSig</code> tiene la codificación definida en [Input script], si su cuerpo hace hash al compromiso de la moneda PQ que se gasta, y si la evaluación tiene éxito según las reglas siguientes.</p>
+<p><math><mrow><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑𝙸𝙿𝟸𝟽𝟹𝚂𝚌𝚛𝚒𝚙𝚝"</mtext><mo separator="true">,</mo><mrow><mi>𝖻</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝚌</mi><mi>𝚘</mi><mi>𝚖</mi><mi>𝚖</mi><mi>𝚒</mi><mi>𝚝</mi><mi>𝚖</mi><mi>𝚎</mi><mi>𝚗</mi><mi>𝚝</mi></mrow><mtext>.</mtext></mrow></math></p>
+<p>Estas reglas se aplican solo a las entradas PQ. Las entradas legacy, en la misma transacción o en cualquier otra, se validan como se hace hoy.</p>
+<p>El esquema de la moneda PQ que se gasta selecciona el tamaño de la clave pública, el tamaño de la firma y el algoritmo de verificación que se usa a continuación. Para el esquema 1 estos son <math><mrow><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi><mi>𝖪</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mtext>,</mtext></mrow></math> <math><mrow><mi>𝖲</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗎</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> y la verificación Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-9" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</p>
+<h3 id="evaluation"><a class="hanchor" href="#evaluation" aria-hidden="true" tabindex="-1">#</a>Evaluación</h3>
+<p>The body is executed as a script, with the arguments as the initial stack,
+the first argument at the bottom. Execution follows the rules for
+transparent scripts <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup> with the following changes. There are no
+optional verification flags.</p>
+<ol>
+<li>Los opcodes de verificación PQ están definidos, como se especifica en [Signature checks]. Cada uno cuenta como una operación hacia el límite de operaciones, se ejecute o no.</li>
+<li>Un cuerpo que contenga <code>OP_CHECKSIG</code>, <code>OP_CHECKSIGVERIFY</code>, <code>OP_CHECKMULTISIG</code>, <code>OP_CHECKMULTISIGVERIFY</code>, <code>OP_RIPEMD160</code>, <code>OP_SHA1</code>, <code>OP_HASH160</code>, <code>OP_2DUP</code>, <code>OP_3DUP</code>, <code>OP_OVER</code>, <code>OP_2OVER</code>, <code>OP_PICK</code> o <code>OP_TUCK</code> como opcode es inválido, se ejecutaría o no el opcode. Los bytes dentro de los datos insertados no son opcodes.</li>
+<li><code>OP_CHECKLOCKTIMEVERIFY</code> se aplica de forma obligatoria <sup><a href="#user-content-fn-bip-0065" id="user-content-fnref-bip-0065-2" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>.</li>
+<li>Todo push que el cuerpo ejecute DEBE (MUST) usar la codificación más corta para el elemento que inserta, y todo elemento que un opcode lea como número DEBE (MUST) estar codificado de forma mínima.</li>
+<li>El elemento que <code>OP_IF</code> o <code>OP_NOTIF</code> consume DEBE (MUST) ser vacío o el byte único <code>0x01</code>.</li>
+<li>Un opcode ejecutado que figure en [Legacy item size] NO DEBE (MUST NOT) tomar un elemento de más de 520 bytes.</li>
+<li>Cuando termina la ejecución, la pila principal DEBE (MUST) contener exactamente un elemento, y ese elemento DEBE (MUST) ser verdadero. La pila alterna puede contener cualquier cantidad de elementos permitida por los límites de pila.</li>
+<li>Las reglas P2SH <sup><a href="#user-content-fn-bip-0016" id="user-content-fnref-bip-0016" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> no se aplican al cuerpo. Se ejecuta una sola vez, y nada de lo que deje en la pila se ejecuta como script adicional.</li>
+</ol>
+<p>Se aplican los límites siguientes:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Límite</th><th align="right">Valor</th></tr></thead><tbody><tr><td>Literal codificado en el cuerpo, incluso en una rama no ejecutada</td><td align="right">520 bytes</td></tr><tr><td>Elementos en las pilas principal y alterna en conjunto</td><td align="right">1,000</td></tr><tr><td>Bytes de los elementos en las pilas principal y alterna en conjunto</td><td align="right"><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math></td></tr><tr><td>Operaciones</td><td align="right">201</td></tr></tbody></table>
+<p>Solo un argumento puede superar los 520 bytes, lo que permite que una entrada proporcione una firma Bonsai a un opcode de verificación PQ.</p>
+<p>Los dos límites de pila se verifican antes de que se ejecute el primer opcode, y después de cada opcode. Los argumentos cuentan para ambos.</p>
+<p>En un script heredado, los bytes <code>0xba</code>, <code>0xbb</code> y <code>0xbc</code> siguen siendo opcodes no definidos, que son inválidos cuando se ejecutan.</p>
+<h3 id="legacy-item-size"><a class="hanchor" href="#legacy-item-size" aria-hidden="true" tabindex="-1">#</a>Tamaño de elemento heredado</h3>
+<p>Esta tabla enumera los opcodes a los que se aplica la regla 6 de [Evaluation], y a cuáles de sus elementos limita.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Opcode</th><th>Elementos limitados a 520 bytes</th></tr></thead><tbody><tr><td><code>OP_DUP</code>, <code>OP_IFDUP</code>, <code>OP_SHA256</code>, <code>OP_HASH256</code>, <code>OP_VERIFY</code></td><td>El elemento superior</td></tr><tr><td><code>OP_EQUAL</code>, <code>OP_EQUALVERIFY</code>, <code>OP_SWAP</code></td><td>Los dos elementos superiores</td></tr><tr><td><code>OP_ROT</code></td><td>Los tres elementos superiores</td></tr><tr><td><code>OP_2SWAP</code></td><td>The top four items</td></tr><tr><td><code>OP_2ROT</code></td><td>The top six items</td></tr><tr><td><code>OP_ROLL</code></td><td>Los <math><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></math> elementos debajo del número <math><mi>n</mi></math> que desapila, o ninguno si <math><mi>n</mi></math> es 0</td></tr></tbody></table>
+<p><code>OP_IFDUP</code> aplica el límite tanto si su elemento es verdadero como si no.</p>
+<h3 id="signature-checks"><a class="hanchor" href="#signature-checks" aria-hidden="true" tabindex="-1">#</a>Verificaciones de firma</h3>
+<p>Los opcodes de verificación PQ toman sus operandos de la pila, el último nombrado en la parte superior:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Opcode</th><th>Pila antes</th><th>Pila después</th></tr></thead><tbody><tr><td><code>OP_CHECKPQSIG</code></td><td><code>sig</code> <code>pk</code></td><td><code>result</code></td></tr><tr><td><code>OP_CHECKPQSIGVERIFY</code></td><td><code>sig</code> <code>pk</code></td><td></td></tr><tr><td><code>OP_CHECKPQSIGADD</code></td><td><code>sig</code> <code>n</code> <code>pk</code></td><td><code>n'</code></td></tr></tbody></table>
+<p>Cada uno evalúa primero la verificación de <code>sig</code> contra <code>pk</code>:</p>
+<ol>
+<li>
+<p>Si <code>sig</code> está vacío: el gasto es inválido a menos que <code>pk</code> tenga exactamente <math><mrow><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi><mi>𝖪</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> bytes. De lo contrario, la verificación es falsa. No se realiza ninguna verificación de firma, y la verificación no consume nada del [presupuesto de verificación].</p>
+</li>
+<li>
+<p>Si <code>sig</code> no está vacío, la verificación se carga al [presupuesto de verificación], y el gasto es inválido a menos que se cumpla todo lo siguiente:</p>
+<ul>
+<li><code>pk</code> tiene exactamente <math><mrow><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝖼</mi><mi>𝖪</mi><mi>𝖾</mi><mi>𝗒</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> bytes;</li>
+<li><code>sig</code> tiene exactamente <math><mrow><mi>𝖲</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗎</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> bytes;</li>
+<li><code>sig</code> es una firma válida del mensaje <math><mi>M</mi></math> de [mensaje firmado] bajo la clave pública <code>pk</code>.</li>
+</ul>
+<p>Si se cumplen, la verificación es verdadera.</p>
+</li>
+</ol>
+<p>Una verificación con una firma no vacía, por lo tanto, nunca es falsa: es verdadera, o el gasto es inválido.</p>
+<p>Luego:</p>
+<ul>
+<li><code>OP_CHECKPQSIG</code> apila el resultado de la verificación: el byte <code>0x01</code> si es verdadera, y un elemento vacío si es falsa.</li>
+<li><code>OP_CHECKPQSIGVERIFY</code> no apila nada. El gasto es inválido si la verificación es falsa.</li>
+<li><code>OP_CHECKPQSIGADD</code> lee <code>n</code> como un número de a lo sumo cuatro bytes y apila <math><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></math> si la verificación es verdadera, y <math><mi>n</mi></math> si es falsa.</li>
+</ul>
+<h3 id="check-budget"><a class="hanchor" href="#check-budget" aria-hidden="true" tabindex="-1">#</a>Presupuesto de verificación</h3>
+<p>Sea <math><mi>L</mi></math> la longitud en bytes del script de entrada, sin su prefijo de longitud <code>compactSize</code>. El presupuesto de verificación de la entrada es <math><mrow><mrow><mi>𝗆</mi><mi>𝗂</mi><mi>𝗇</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖿</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗋</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>L</mi><mi>/</mi><mrow><mi>𝖲</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗎</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖢</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝗌</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mtext>.</mtext></mrow></math>. Un gasto NO DEBE (MUST NOT) evaluar más verificaciones con una firma no vacía que su presupuesto de verificación. Una verificación que exceda esto hace inválido el gasto, antes de que se verifique su firma.</p>
+<p>El presupuesto cuenta verificaciones con firmas no vacías, no claves públicas candidatas. Cada verificación consume una unidad del presupuesto, incluso si a dos verificaciones se les da la misma firma. Un cuerpo no puede copiar un argumento del tamaño de una firma, ya que <code>OP_DUP</code> y <code>OP_IFDUP</code> solo toman elementos de a lo sumo 520 bytes (véase [tamaño de elemento heredado]). El límite de tamaño del cuerpo en [script de entrada] y el límite de operaciones en [evaluación] siguen aplicándose. Cada opcode de verificación cuenta hacia el límite de operaciones incluso cuando su firma está vacía.</p>
+<h2 id="consensus-rules"><a class="hanchor" href="#consensus-rules" aria-hidden="true" tabindex="-1">#</a>Consensus rules</h2>
+<p>A transaction MUST satisfy all applicable rules below.</p>
+<ol>
+<li>In a block below <math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖠</mi><mi>𝖼</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝖧</mi><mi>𝖾</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗁</mi><mi>𝗍</mi><mtext>,</mtext></mrow></math> a v7 transparent bundle
+MUST have <code>pq_in_count = 0</code> and <code>pq_out_count = 0</code>.</li>
+<li>Each PQ output MUST use a (<code>format</code>, <code>scheme</code>) pair defined in
+[PQ outputs]. Its <code>value</code> MUST be between zero and <math><mrow><mi>𝖬</mi><mi>𝖠</mi><mi>𝖷</mi><mi>_</mi><mi>𝖬</mi><mi>𝖮</mi><mi>𝖭</mi><mi>𝖤</mi><mi>𝖸</mi><mtext>,</mtext></mrow></math>
+inclusive.</li>
+<li>Each transparent input MUST satisfy the coin-kind requirements in
+[Outpoints and coin kinds].</li>
+<li>Each PQ input MUST satisfy [Spending a PQ output].</li>
+<li>The value pool delta of a v7 transparent bundle MUST equal the combined
+delta specified in [Value pool delta].</li>
+<li>Si una transacción coinbase contiene un paquete transparente v7, ese paquete DEBE (MUST) tener <code>pq_in_count = 0</code>.</li>
+</ol>
+<p>El ZIP 248 especifica las reglas de consenso adicionales para crear salidas PQ en transacciones coinbase y para gastar salidas transparentes de coinbase <sup><a href="#user-content-fn-zip-0248-pq-coinbase" id="user-content-fnref-zip-0248-pq-coinbase" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup>.</p>
+<h2 id="signature-operation-count"><a class="hanchor" href="#signature-operation-count" aria-hidden="true" tabindex="-1">#</a>Conteo de operaciones de firma</h2>
+<p>Una entrada PQ contribuye al conteo de operaciones de firma en un bloque. Ese conteo y su límite de 20,000 por bloque se heredan de Bitcoin y se aplican como se aplican hoy. La contribución de una entrada PQ es la menor de:</p>
+<ul>
+<li>el número de opcodes de verificación PQ en el cuerpo, contando cada ocurrencia se ejecute o no, y sin contar los bytes dentro de los datos insertados; y</li>
+<li>the check budget of the input, as in [Check budget].</li>
+</ul>
+<p>Una salida PQ no contribuye nada. El procedimiento de conteo heredado no se aplica a un script de entrada PQ ni a un cuerpo.</p>
+<h2 id="fees"><a class="hanchor" href="#fees" aria-hidden="true" tabindex="-1">#</a>Comisiones</h2>
+<p>La comisión convencional del ZIP 317 <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> se aplica sin cambios, con las entradas y salidas PQ contadas en la contribución transparente:</p>
+<ul>
+<li>cada entrada PQ añade <math><mrow><mn>36</mn><mo>+</mo><mn>4</mn><mo>+</mo><mn>2</mn><mo>+</mo><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗉</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗂</mi><mi>𝗓</mi><mi>𝖾</mi><mi>𝖫</mi><mi>𝖾</mi><mi>𝗇</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>L</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>+</mo><mi>L</mi></mrow></math> bytes a <math><mrow><mi>t</mi><mi>x</mi><mi>_</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>o</mi><mi>t</mi><mi>a</mi><mi>l</mi><mi>_</mi><mi>s</mi><mi>i</mi><mi>z</mi><mi>e</mi><mtext>:</mtext></mrow></math> su outpoint, número de secuencia, <code>TransparentSighashInfo</code> y script de entrada con prefijo de longitud, donde <math><mi>L</mi></math> es la longitud del script de entrada;</li>
+<li>cada salida PQ añade <math><mrow><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖮</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow><mo>=</mo><mn>42</mn></mrow></math> bytes a <math><mrow><mi>t</mi><mi>x</mi><mi>_</mi><mi>o</mi><mi>u</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>o</mi><mi>t</mi><mi>a</mi><mi>l</mi><mi>_</mi><mi>s</mi><mi>i</mi><mi>z</mi><mi>e</mi><mtext>.</mtext></mrow></math></li>
+</ul>
+<p>No hay descuento por bytes de firma.</p>
+<h2 id="single-key-body"><a class="hanchor" href="#single-key-body" aria-hidden="true" tabindex="-1">#</a>Cuerpo de clave única</h2>
+<p>Esta sección impone un requisito a las billeteras. No es una regla de consenso: un validador no puede distinguir este cuerpo de cualquier otro antes de que se gaste.</p>
+<p>El cuerpo de clave única para una clave pública Bonsai <math><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow></math> son los 42 bytes</p>
+<p><math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟸𝟾</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mi>𝚋</mi><mi>𝚊</mi></mrow></mrow></math></p>
+<p>es decir, una inserción de la clave de 40 bytes seguida de <code>OP_CHECKPQSIG</code>.</p>
+<p>Una billetera que emita una dirección PQ para una clave que deriva, y que no conserve registro del cuerpo además de la clave, DEBE (MUST) comprometerse con el cuerpo de clave única de esa clave. La dirección es entonces una función de la clave solamente, de modo que restaurar la clave restaura la capacidad de encontrar y gastar los fondos.</p>
+<p>Una salida PQ que se compromete con un cuerpo de clave única se gasta con un script de entrada de 7,858 bytes. Este inserta la firma (<code>4d 84 1e</code>, luego 7,812 bytes) y el cuerpo (<code>2a</code>, luego 42 bytes).</p>
+<p>Una billetera PUEDE (MAY) comprometerse con cualquier otro cuerpo, como un umbral de varias claves. Una billetera que lo hace es responsable de conservar el cuerpo, sin el cual la salida no puede gastarse. Un umbral k-de-n se escribe con <code>OP_CHECKPQSIGADD</code>. Por ejemplo, un 2-de-3 sobre las claves A, B y C es</p>
+<pre><code>&#x3C;A> OP_CHECKPQSIG &#x3C;B> OP_CHECKPQSIGADD &#x3C;C> OP_CHECKPQSIGADD OP_2 OP_NUMEQUAL
+</code></pre>
+<p>gastado con un argumento por clave, en orden inverso al de las claves, cada uno una firma o un elemento vacío.</p>
+<p>En esta plantilla, un gasto k-de-n exitoso usa k comprobaciones para n claves candidatas. Los n opcodes de comprobación y el <code>OP_NUMEQUAL</code> final cuentan como <math><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></math> operaciones, de modo que el límite de 201 operaciones permite hasta 200 claves candidatas en esta plantilla. Un gasto 20-de-21 con veinte firmas válidas y un elemento vacío usa veinte comprobaciones y puede satisfacer el consenso. Un gasto 21-de-21 requeriría una comprobación número veintiuno y es inválido.</p>
+<p>Una billetera NO DEBE (MUST NOT) comprometerse con un cuerpo que no pueda gastar según [Spending a PQ output]. En particular, un cuerpo que contenga un opcode de comprobación de firma legado, un opcode de hash de 160 bits o un opcode de copia distinto de <code>OP_DUP</code> y <code>OP_IFDUP</code>, o que requiera más de <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖢</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝗌</mi></mrow></math> comprobaciones de firma no vacías en toda ruta de ejecución, no puede gastarse, y ninguna regla detecta esto cuando se crea la salida.</p>
+<h2 id="unified-address-receiver"><a class="hanchor" href="#unified-address-receiver" aria-hidden="true" tabindex="-1">#</a>Receptor de dirección unificada</h2>
+<p>Esta sección asigna un typecode ZIP 316 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> a un receptor PQ, de modo que una dirección unificada pueda nombrar un destino PQ, y define un elemento de Unified Incoming Viewing Key que transporta tales destinos. ZIP 316 toma las adiciones a su registro de typecodes de ZIP de la serie 2xxx. Los Editores de ZIP agregan la entrada de abajo a ese registro cuando este ZIP alcance el estado Proposed. Hasta entonces el typecode es provisional.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Typecode</th><th>Descripción</th><th>R0</th><th>R2 <code>zu</code></th><th>R2 <code>tu</code></th></tr></thead><tbody><tr><td><code>0x04</code></td><td>Post-quantum pay-to-script-hash, formato 0</td><td>no</td><td>no</td><td>sí</td></tr></tbody></table>
+<p>Las columnas R0 y R2 aplican a Productores de direcciones unificadas. El typecode <code>0x04</code> también está permitido en una Unified Incoming Viewing Key (UIVK) de Revisión 2, como se especifica en [Unified Incoming Viewing Key item]. No está permitido en una Unified Full Viewing Key (UFVK) bajo este ZIP. El soporte de receptores PQ en UFVK se pospone a una propuesta futura.</p>
+<ul>
+<li><strong>Datos.</strong> Los datos son 33 bytes: el byte <code>scheme</code> y luego los 32 bytes <code>commitment</code> de la salida PQ que paga al receptor. Los Consumidores DEBEN (MUST) rechazar un receptor con este typecode cuyos datos tengan cualquier otra longitud. Los Consumidores NO DEBEN (MUST NOT) rechazar un receptor porque no conozcan su esquema.</li>
+<li><strong>Un typecode por formato.</strong> El typecode implica el formato 0, y los datos nombran el esquema. Un esquema definido más adelante en el formato 0 usa este typecode. Un formato posterior, que cambie la codificación de la salida que escribe un emisor, toma un typecode propio.</li>
+<li><strong>Producción de direcciones.</strong> Los Productores que incluyan este receptor en una dirección unificada DEBEN (MUST) usar el prefijo <code>tu</code> de Revisión 2. PUEDE (MAY) ser el único receptor en esa dirección.</li>
+<li><strong>Es un elemento transparente.</strong> Las reglas de ZIP 316 para elementos transparentes en direcciones <code>zu</code> de Revisión 2 aplican a este receptor.</li>
+<li><strong>Receptores permitidos.</strong> Una dirección unificada que contenga un receptor con typecode <code>0x04</code> DEBE (MUST) contener exactamente un receptor de ese tipo, y PUEDE (MAY) contener también un receptor Orchard (typecode <code>0x03</code>). Después de la activación de NU6.3, una billetera que envíe a ese receptor DEBE (MUST) enviar el pago al pool de Ironwood <sup><a href="#user-content-fn-zip-0326" id="user-content-fnref-zip-0326" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>. Los Productores NO DEBEN (MUST NOT) incluir ningún otro receptor a menos que un ZIP posterior permita explícitamente esa combinación. Los Consumidores DEBEN (MUST) rechazar una dirección unificada que combine este receptor con P2PKH (<code>0x00</code>), P2SH (<code>0x01</code>) o Sapling (<code>0x02</code>). Los Consumidores DEBEN (MUST) ignorar los receptores con typecodes que no reconozcan. ZIP 316 rige los Metadata Items, incluidos los Metadata Items MUST-understand.</li>
+<li><strong>Orden de preferencia:</strong> Orchard, luego este receptor. Un emisor que solo soporte uno de ellos paga ese.</li>
+</ul>
+<p>Un emisor que seleccione este receptor DEBE (MUST) pagarlo con una salida PQ de formato 0, y DEBE (MUST) copiar el <code>scheme</code> y el <code>commitment</code> del receptor en la salida sin cambios:</p>
+<pre><code>Decoded receiver Item   04 | 21 | scheme | commitment[32]
+Encoded PQ output       value[8] | 00 | scheme | commitment[32]
+</code></pre>
+<p>Aquí <code>21</code> (hexadecimal) es la longitud de los datos del receptor, y el emisor suministra el valor del pago. El emisor no necesita conocer el esquema: construye la misma salida, con el mismo tamaño y comisión, para cada esquema. Si el par de formato 0 y el esquema del receptor no está definido en la altura del pago, la transacción es inválida según [PQ outputs] y se rechaza sin pérdida de fondos. Un emisor que implemente ZIP 316 Revisión 2 pero no este ZIP trata el receptor PQ como un elemento desconocido. Si la dirección contiene también un receptor Orchard y el emisor soporta Orchard, paga ese receptor. Un emisor que implemente solo una revisión anterior de ZIP 316 no puede decodificar la dirección <code>tu</code>.</p>
+<h3 id="unified-incoming-viewing-key-item"><a class="hanchor" href="#unified-incoming-viewing-key-item" aria-hidden="true" tabindex="-1">#</a>Elemento de Unified Incoming Viewing Key</h3>
+<p>Para que una billetera de solo observación pueda encontrar los pagos a un conjunto de receptores PQ, un UIVK de Revisión 2 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> PUEDE (MAY) incluir un elemento con typecode <code>0x04</code>. Sus datos son <math><mrow><mi>N</mi><mo>≥</mo><mn>1</mn></mrow></math> entradas concatenadas de 33 bytes <math><mrow><msub><mi>e</mi><mn>0</mn></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mi>e</mi><mn>1</mn></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>⋯</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mi>e</mi><mrow><mi>N</mi><mo>−</mo><mn>1</mn></mrow></msub><mtext>,</mtext></mrow></math>, cada una los datos de un receptor PQ: un byte <code>scheme</code> y un <code>commitment</code> de 32 bytes. Las entradas están enmarcadas por los campos de typecode y longitud de ZIP 316, sin un conteo separado. Los Consumidores DEBEN (MUST) rechazar un elemento con datos vacíos, o con datos cuya longitud no sea múltiplo de 33.</p>
+<p>A UIVK that contains this item MAY also contain one Orchard incoming
+viewing key item (typecode <code>0x03</code>) and Metadata Items. Producers MUST NOT
+include any other viewing key item unless a subsequent ZIP explicitly
+permits that combination. Consumers MUST reject a UIVK that combines this
+item with a P2PKH (<code>0x00</code>), P2SH (<code>0x01</code>), or Sapling (<code>0x02</code>) item.
+Consumers MUST ignore viewing key items with typecodes they do not
+recognize, including when deriving a Unified Address. ZIP 316 governs
+Metadata Items, including MUST-understand Metadata Items.</p>
+<p>Cuando se deriva una dirección unificada del UIVK en el índice de diversificador <math><mi>j</mi></math> (ZIP 316, "Deriving a Unified Address from a UIVK" <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316-3" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>):</p>
+<ul>
+<li><strong>Mapeo de índices.</strong> El índice <math><mi>j</mi></math> es válido para este elemento si y solo si <math><mrow><mn>0</mn><mo>≤</mo><mi>j</mi><mo>&#x3C;</mo><mi>N</mi><mtext>.</mtext></mrow></math>. La derivación entonces selecciona <math><msub><mi>e</mi><mi>j</mi></msub></math> como el receptor PQ, el elemento <code>04 | 21 | e_j</code>.</li>
+<li><strong>Agotamiento de la lista.</strong> Un índice <math><mrow><mi>j</mi><mo>≥</mo><mi>N</mi></mrow></math> es inválido para este elemento. Los Consumidores NO DEBEN (MUST NOT) derivar un receptor PQ, o una dirección unificada que contenga uno, en tal índice hasta que el exportador proporcione un UIVK cuya lista lo cubra.</li>
+<li><strong>Reexportaciones de solo adición.</strong> Una billetera de solo observación puede observar solo los receptores que se le dieron, y no puede derivar otros. Cuando el exportador proporcione un UIVK actualizado para la misma cuenta, DEBE (MUST) mantener toda entrada anterior en su índice y agregar las nuevas entradas al final. Al reimportar para la misma cuenta, una billetera DEBE (MUST) rechazar un UIVK cuya lista cambie una entrada en un índice que ya conoce, y DEBERÍA (SHOULD) agregar cualquier entrada nueva mientras continúa observando las anteriores. Si la lista importada es idéntica a la lista conocida o es un prefijo más corto de ella, la billetera DEBE (MUST) aceptar la importación y seguir observando su lista conocida completa.</li>
+</ul>
+<p>La semántica de UFVK, incluidos los receptores de cambio y la derivación de un UIVK a partir de un UFVK, se deja a una propuesta posterior.</p>
+<h2 id="relay-policy"><a class="hanchor" href="#relay-policy" aria-hidden="true" tabindex="-1">#</a>Política de retransmisión</h2>
+<p>Esta sección no es una regla de consenso. Da una política de retransmisión recomendada para transacciones no minadas, que las implementaciones DEBERÍAN (SHOULD) seguir a menos que tengan motivo para no hacerlo.</p>
+<ul>
+<li>Por cada entrada PQ, los nodos DEBERÍAN (SHOULD) permitir hasta <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖨</mi><mi>𝗇</mi><mi>𝗉</mi><mi>𝗎</mi><mi>𝗍</mi><mi>𝖢</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝗌</mi></mrow></math> (20) operaciones de firma, contadas como en [Signature operation count], y hasta 163 KiB (166,912 bytes) para el script de entrada.</li>
+<li>Para la admisión al mempool y la retransmisión, los nodos DEBERÍAN (SHOULD) usar un máximo predeterminado de 320,000 bytes para la transacción serializada completa. Este límite aplica a todas las transacciones, incluidas las que no tienen entradas PQ.</li>
+<li>El límite de 4,000 operaciones de firma por transacción estándar aplica como lo hace hoy, con cada entrada PQ contada como en [Signature operation count].</li>
+<li>Los límites heredados sobre el tamaño de un script de entrada, y el requisito de que sea push-only, no se aplican a una entrada PQ, que [Spending a PQ output] ya restringe.</li>
+<li>Una salida PQ es polvo por debajo de 57 zatoshi, según la fórmula existente aplicada a una salida de 42 bytes.</li>
+<li>Para la admisión al mempool y la retransmisión, los nodos DEBERÍAN (SHOULD) permitir que una entrada PQ gaste una salida PQ de una transacción no minada bajo las mismas reglas para dependencias no minadas, incluidos los límites de paquete, que aplican a los gastos transparentes heredados.</li>
+</ul>
+<h2 id="worked-example"><a class="hanchor" href="#worked-example" aria-hidden="true" tabindex="-1">#</a>Ejemplo trabajado</h2>
+<p>Esta sección no es normativa.</p>
+<p>La clave pública Bonsai</p>
+<pre><code>c7dafd90b356690c2fc2e5f89bbe5174172acde077a719deace0852d8a65eec1bbb72d4c40759d07
+</code></pre>
+<p>tiene el cuerpo de clave única</p>
+<pre><code>28c7dafd90b356690c2fc2e5f89bbe5174172acde077a719deace0852d8a65eec1bbb72d4c40759d07ba
+</code></pre>
+<p>y el compromiso</p>
+<pre><code>40ea1dc25507b3479d9b268a47f3fd5b69abab599f6291780fb799d9ea5f1303
+</code></pre>
+<p>Una salida PQ que pague 100 ZEC a ella son los 42 bytes</p>
+<pre><code>00e40b5402000000 00 01 40ea1dc25507b3479d9b268a47f3fd5b69abab599f6291780fb799d9ea5f1303
+</code></pre>
+<p>Gastarla requiere un script de entrada de 7,858 bytes, lo que permite una verificación. Para la comisión, la entrada cuenta <math><mrow><mn>36</mn><mo>+</mo><mn>4</mn><mo>+</mo><mn>2</mn><mo>+</mo><mn>3</mn><mo>+</mo><mn>7,858</mn><mo>=</mo><mn>7,903</mn></mrow></math> bytes, que son <math><mrow><mrow><mi>𝖼</mi><mi>𝖾</mi><mi>𝗂</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>7,903</mn><mi>/</mi><mn>150</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mn>53</mn></mrow></math> acciones lógicas.</p>
+<p>Un cuerpo 2-de-3 es de 128 bytes. Gastarlo con dos firmas requiere un script de entrada de 15,761 bytes, lo que permite dos verificaciones, y cuenta 15,806 bytes o 106 acciones lógicas.</p>
+<h2 id="open-questions"><a class="hanchor" href="#open-questions" aria-hidden="true" tabindex="-1">#</a>Preguntas abiertas</h2>
+<ul>
+<li><strong>¿Debería un cuerpo rechazar <code>OP_NOP1</code> y <code>OP_NOP3</code> hasta <code>OP_NOP10</code>?</strong> Este borrador deja esos nueve opcodes como no-ops. Rechazarlos los reservaría para un uso posterior. El opcode <code>0xb1</code> (<code>OP_NOP2</code>) aplica <code>OP_CHECKLOCKTIMEVERIFY</code> bajo la regla 3 de [Evaluation].</li>
+</ul>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Justificación</h1>
+<h2 id="a-typed-entry-not-a-script"><a class="hanchor" href="#a-typed-entry-not-a-script" aria-hidden="true" tabindex="-1">#</a>Una entrada tipada, no un script</h2>
+<p>Un diseño anterior escribía la salida PQ como un script entre las salidas heredadas, de la forma <code>OP_&#x3C;format> OP_&#x3C;scheme> &#x3C;32-byte push></code>. Bajo reglas que no lo conocen, un script que comienza con <code>OP_0</code> son tres inserciones que dejan un valor verdadero, de modo que un script de entrada vacío la gasta: la salida podía ser gastada por cualquiera donde faltara la regla PQ. También necesitaba excepciones. Un script de esa forma revelado como script de canje P2SH tenía que conservar las reglas heredadas, para no congelar monedas existentes, y una inserción no minimal quedaba fuera de la forma reservada.</p>
+<p>Una entrada tipada no tiene ninguno de los dos problemas. Nunca es un script, de modo que falla cerrado: el software sin estas reglas no puede decodificar un paquete transparente cuyas listas PQ no estén vacías, y rechaza la transacción. Ningún script heredado gana ni cambia un significado.</p>
+<p>También se consideró envolver el script PQ en una salida P2SH ordinaria. Eso permitiría a los emisores existentes pagar a un destino PQ sin código nuevo. Conserva el hash de 20 bytes, oculta el esquema hasta el gasto y deja a un validador sin poder distinguir una salida PQ de una heredada, algo que una restricción posterior de las salidas ECDSA necesitaría.</p>
+<h2 id="format-and-scheme"><a class="hanchor" href="#format-and-scheme" aria-hidden="true" tabindex="-1">#</a>Formato y esquema</h2>
+<p>El formato dice cómo leer y verificar la salida: el hash y la longitud del compromiso, y las reglas de gasto. El esquema dice qué firmas son válidas bajo ese formato. Están separados porque cambian por razones distintas. Un nuevo esquema de firma no necesita un formato nuevo, y un cambio posterior al compromiso, como un compromiso SHA-384 de 48 bytes, es un formato nuevo en el que cada esquema conserva su número. Un único número de versión necesitaría un valor nuevo por esquema para cada uno de esos cambios. La segunda capa cuesta un byte por salida.</p>
+<p>El contexto de firma nombra ambos bytes. Los números de esquema pueden reutilizarse entre formatos, de modo que un contexto que nombre solo el esquema permitiría que una firma hecha bajo un formato verifique bajo otro. El contexto también nombra la red, porque los identificadores de rama de consenso tienen como ámbito una actualización de red y no una red.</p>
+<h2 id="in-the-transparent-bundle-with-one-set-of-coins"><a class="hanchor" href="#in-the-transparent-bundle-with-one-set-of-coins" aria-hidden="true" tabindex="-1">#</a>En el paquete transparente, con un solo conjunto de monedas</h2>
+<p>Las monedas PQ son valor transparente: importes públicos, enlaces públicos, un solo conjunto de valor. Colocarlas en el paquete transparente establece eso, y permite que un solo <code>lock_time</code> y un solo delta del conjunto de valor sirvan a ambos tipos.</p>
+<p>Se consideró un tipo de paquete propio. No habría sido autónomo: sus salidas se numeran después de las del paquete transparente, y <code>lock_time</code> vive en el paquete transparente. Su ventaja es que puede añadirse mediante un ZIP posterior en cualquier momento, mientras que las listas solo pueden añadirse antes de que la variante 0 del paquete transparente sea final. Se eligieron las listas porque las salidas PQ están destinadas a activarse con v7, de modo que ningún software llegue a conocer el paquete transparente sin ellas.</p>
+<p>Un solo espacio de outpoints significa que las billeteras, los exploradores y la base de datos de monedas de un validador ven un solo tipo de outpoint. El costo es el tipo de moneda que un validador almacena y la regla de que una entrada solo puede gastar una moneda de su propio tipo. Sin esa regla, una moneda PQ podría ser reclamada por una entrada heredada con un script arbitrario, o una moneda heredada ejecutarse bajo las reglas PQ.</p>
+<h2 id="every-signer-commits-to-the-spent-pq-coins"><a class="hanchor" href="#every-signer-commits-to-the-spent-pq-coins" aria-hidden="true" tabindex="-1">#</a>Every signer commits to the spent PQ coins</h2>
+<p>El ZIP 248 compromete cada firma de la variante 0 al valor y a las condiciones de gasto de cada moneda transparente gastada, de modo que un host no puede obtener firmas en sesiones separadas usando descripciones inconsistentes de las otras entradas <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-8" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. El identificador de transacción cubre los outpoints de las entradas PQ y el delta del conjunto de valor transparente. Estos fijan el valor total de las monedas PQ gastadas, pero no cómo se reparte entre ellas ni qué compromiso bloquea cada una. S.4b da ese compromiso a cada firmante de cada paquete, de modo que un firmante heredado, blindado o PQ se compromete a las mismas monedas PQ. El contexto de firma PQ no repite el digest, de modo que entra en un digest de firma PQ una sola vez.</p>
+<p>Se consideró plegar las monedas PQ en S.3 y S.4. Alcanza la misma propiedad, pero redefine dos digests del ZIP 248 y mezcla dos codificaciones de moneda en cada uno.</p>
+<h2 id="commitment-to-transaction-effects"><a class="hanchor" href="#commitment-to-transaction-effects" aria-hidden="true" tabindex="-1">#</a>Compromiso con los efectos de la transacción</h2>
+<p>El digest de firma de la variante 0 se compromete a los efectos de la transacción de gasto mediante el digest de 32 bytes del identificador de transacción definido en el ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-9" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Si dos conjuntos de efectos de transacción producen el mismo digest de identificador de transacción y todas las demás entradas al digest de firma son idénticas, ambos producen el mismo mensaje para Bonsai. Aumentar la longitud del digest de firma por sí solo, por lo tanto, no puede fortalecer este compromiso con los efectos de la transacción.</p>
+<h2 id="commitment-to-a-script-with-blake2b-256"><a class="hanchor" href="#commitment-to-a-script-with-blake2b-256" aria-hidden="true" tabindex="-1">#</a>Compromiso con un script, con BLAKE2b-256</h2>
+<p>La salida se compromete a un script y no a una clave, porque un hash de clave no puede expresar umbrales, bloqueos temporales ni ramas de recuperación.</p>
+<p>El compromiso es de 32 bytes, mientras que P2SH usa 20. Para una dirección que una billetera genera por sí sola, sustituir un script requiere una segunda preimagen. Las colisiones importan cuando otra parte puede influir en el script antes de que se acuerde la dirección, como podría hacerlo un participante deshonesto en una configuración multiparte. El límite clásico genérico de colisión es de aproximadamente <math><msup><mn>2</mn><mn>80</mn></msup></math> de trabajo para un compromiso de 20 bytes y <math><msup><mn>2</mn><mn>128</mn></msup></math> para uno de 32 bytes. Un hash de 48 bytes lo elevaría a <math><msup><mn>2</mn><mn>192</mn></msup></math> a un costo de 16 bytes más por salida, y se deja para un formato posterior.</p>
+<p>El hash es BLAKE2b-256 con una personalización, como los digests de transacción del ZIP 244 y del ZIP 248, en lugar del SHA-256 simple del pay-to-witness-script-hash de Bitcoin. Ambos dan los mismos límites. La personalización "ZcashIP273Script" mantiene el compromiso aparte de cualquier otro hash de los mismos bytes, como un hash de script de un script idéntico en otra cadena, y los firmantes de hardware ya calculan BLAKE2b para Bonsai.</p>
+<h2 id="no-160-bit-hashes-in-a-body"><a class="hanchor" href="#no-160-bit-hashes-in-a-body" aria-hidden="true" tabindex="-1">#</a>Sin hashes de 160 bits en un cuerpo</h2>
+<p>A body that contains <code>OP_RIPEMD160</code>, <code>OP_SHA1</code> or <code>OP_HASH160</code> is invalid
+under rule 2 of [Evaluation]. Each produces a 160-bit result. Generic
+attacks on a 160-bit hash find a collision in about <math><msup><mn>2</mn><mn>80</mn></msup></math> evaluations,
+and Grover's algorithm <sup><a href="#user-content-fn-grover" id="user-content-fnref-grover" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> finds a preimage in about <math><msup><mn>2</mn><mn>80</mn></msup></math> quantum
+evaluations. For SHA-256, and for the 32-byte commitment, both figures are
+about <math><msup><mn>2</mn><mn>128</mn></msup><mtext>.</mtext></math> Practical collisions are known for SHA-1 <sup><a href="#user-content-fn-sha1-collision" id="user-content-fnref-sha1-collision" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup>.</p>
+<p>CPUs with SHA extensions accelerate SHA-1 and SHA-256 but not RIPEMD-160.
+In a benchmark using one core of such a CPU, a 2,000,000-byte block of bodies that each
+copied a 7,812-byte argument and hashed it 85 times took 805 ms to verify
+with <code>OP_RIPEMD160</code> and 146 ms with <code>OP_SHA256</code>. A block of single-key
+spends took 15 ms. On a CPU without SHA extensions the gap is smaller.
+This ZIP also rejects such a body for a second reason: it copies and
+hashes an item longer than 520 bytes (see
+[Opcodes limited to the legacy item size]).</p>
+<p><code>OP_SHA256</code> and <code>OP_HASH256</code> remain. A hash lock that pairs with an
+<code>OP_HASH160</code> lock on another chain can use <code>OP_SHA256</code> of the same
+preimage, since spending either lock reveals it. Because
+<math><mrow><mrow><mi>𝖧</mi><mi>𝖠</mi><mi>𝖲</mi><mi>𝖧</mi><mn>𝟣𝟨𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>=</mo><mrow><mi>𝖱</mi><mi>𝖨</mi><mi>𝖯</mi><mi>𝖤</mi><mi>𝖬</mi><mi>𝖣</mi><mn>𝟣𝟨𝟢</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖲</mi><mi>𝖧</mi><mi>𝖠</mi><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mtext>,</mtext></mrow></math> the other
+party can check that the two locks match from the SHA-256 digest alone.
+Legacy scripts keep all three opcodes.</p>
+<h2 id="opcodes-limited-to-the-legacy-item-size"><a class="hanchor" href="#opcodes-limited-to-the-legacy-item-size" aria-hidden="true" tabindex="-1">#</a>Opcodes limitados al tamaño de ítem heredado</h2>
+<p>PQ inputs lift legacy script's 520-byte item limit for one reason: a Bonsai
+signature does not fit under it. Nothing else a body handles needs items
+that large. PQ public keys are 40 bytes, hash preimages and digests are
+typically 32 bytes, and numbers are a few bytes. If every opcode accepted
+items as large as an argument, a body could copy or hash up to 7,812 bytes
+for each byte of opcode, and the work it could cause per byte of input
+would exceed what legacy scripts allow.</p>
+<p>The rules for opcodes that copy, hash, compare or reorder stack items
+therefore follow from what each one is used for. A copy opcode that never
+ran on Zcash mainnet and has no use this ZIP aims to support is removed by
+rule 2 of [Evaluation]. The remaining opcodes are kept, and because none of
+their uses takes a signature, [Legacy item size] bounds their items to 520
+bytes. Removal is the safer choice for an unused opcode because only it can
+be revisited: a later network upgrade can enable an opcode, but cannot
+remove one once coins are locked to bodies that use it.</p>
+<p>El script de Bitcoin tiene ocho opcodes que copian ítems de la pila. De las 164,332,016 entradas transparentes en la historia del mainnet de Zcash hasta el bloque 3,653,787 (7 de diciembre de 2026), solo <code>OP_DUP</code> se ejecutó en alguna. Se ejecutó 155,031,528 veces, casi siempre en scripts pay-to-public-key-hash, y copió un ítem de 33 bytes 154,890,494 veces y un ítem de 65 bytes las otras 141,034 veces.</p>
+<ul>
+<li><code>OP_2DUP</code>, <code>OP_3DUP</code>, <code>OP_OVER</code>, <code>OP_2OVER</code>, <code>OP_PICK</code> y <code>OP_TUCK</code> se eliminan. Ninguno de ellos se ejecutó en el mainnet de Zcash, y su uso principal en Bitcoin, la aritmética sobre muchos limbs pequeños en scripts de estilo BitVM <sup><a href="#user-content-fn-bitvm" id="user-content-fnref-bitvm" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>, no es uno que este ZIP aspire a respaldar.</li>
+<li><code>OP_DUP</code> y <code>OP_IFDUP</code> se conservan para contratos de estilo Lightning. Un body de key-hash copia una clave pública con <code>OP_DUP</code> antes de hasharla, como hacen las salidas HTLC de BOLT 3 <sup><a href="#user-content-fn-bolt-3" id="user-content-fnref-bolt-3" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup> con la clave de revocación. <code>OP_IFDUP</code> nunca se ejecutó en el mainnet de Zcash, pero las salidas de anclaje de Lightning lo aplican al resultado de una comprobación de firma. Ninguno de los dos usos copia una firma. <code>OP_IFDUP</code> aplica el límite incluso a un ítem falso, que no copiaría, de modo que nunca lee un ítem del tamaño de una firma para decidir si es verdadero.</li>
+<li><code>OP_SWAP</code>, <code>OP_ROT</code>, <code>OP_2SWAP</code>, <code>OP_2ROT</code> y <code>OP_ROLL</code> se conservan para scripts que reordenan ítems distintos de firmas; las salidas HTLC de BOLT 3, por ejemplo, intercambian una clave con una preimagen de pago. El límite cubre todo ítem cuya posición cambie el opcode. Para <code>OP_ROLL</code> <math><mi>n</mi></math> con <math><mrow><mi>n</mi><mo>></mo><mn>0</mn></mrow></math>, eso son todos los <math><mrow><mi>n</mi><mo>+</mo><mn>1</mn></mrow></math> ítems a su alcance, no solo el ítem que levanta, ya que levantar un ítem por encima de una firma también mueve la firma. <code>0 OP_ROLL</code> no mueve nada y no limita nada.</li>
+<li><code>OP_SHA256</code> y <code>OP_HASH256</code> se conservan para hash locks, cuyas preimágenes son típicamente de 32 bytes. <code>OP_EQUAL</code> y <code>OP_EQUALVERIFY</code> se conservan para comparar digests y claves, y <code>OP_VERIFY</code> para comprobar los resultados de verificaciones y comparaciones. Un body no tiene razón para hashar, comparar o comprobar una firma.</li>
+</ul>
+<p>Un argumento del tamaño de una firma puede, por lo tanto, ser consumido por un opcode de comprobación PQ, descartado, movido a la pila alterna y de vuelta, medido con <code>OP_SIZE</code> o dejado como ítem final, pero ningún opcode puede copiarlo, aplicarle un hash, compararlo, comprobarlo o reordenarlo. Cada opcode que copia o aplica un hash toma ítems de a lo sumo 520 bytes, de modo que la copia y el cálculo de hash que un cuerpo puede causar por byte de entrada no es mayor que lo que permiten los scripts heredados.</p>
+<h2 id="opcodes-of-their-own"><a class="hanchor" href="#opcodes-of-their-own" aria-hidden="true" tabindex="-1">#</a>Opcodes propios</h2>
+<p>Un diseño anterior terminaba los cuerpos con <code>OP_CHECKSIG</code>, que comprobaba el esquema PQ dentro de un cuerpo y ECDSA en el resto de los casos. El mismo byte habría significado dos cosas según dónde se ejecutara un script, y el intérprete heredado necesitaba un gancho para ello. Con opcodes dedicados el intérprete heredado queda sin cambios, y los opcodes de firma heredados se rechazan en un cuerpo.</p>
+<p>Rechazarlos significa que un cuerpo no puede mezclar algoritmos. Un cuerpo que ofrezca "mi clave PQ, o mi clave ECDSA tras un timelock" dejaría a un atacante capaz de falsificar ECDSA un camino hacia los fondos, por lo que no debe ser gastable. Rechazar los opcodes de forma directa es una regla sin excepciones. También excluye un cuerpo que requiera tanto una firma Bonsai como una firma ECDSA, lo cual sería más fuerte que cualquiera de las dos por separado. Permitirlo de forma segura requiere un esquema compuesto con su propio número de esquema, o un análisis de cada rama de un script, y se deja para una propuesta posterior.</p>
+<p>Los opcodes llevan el nombre de comprobaciones poscuánticas, no de Bonsai, para que se mantengan generales. Un esquema posterior puede reutilizarlos bajo su propio número de esquema, incluido un esquema compuesto cuya comprobación requiera firmas bajo más de un algoritmo, sin nuevos opcodes ni un cambio de nombre.</p>
+<h2 id="bounding-verification-work"><a class="hanchor" href="#bounding-verification-work" aria-hidden="true" tabindex="-1">#</a>Acotar el trabajo de verificación</h2>
+<p>El tamaño de una firma limita cuántas caben en un bloque. Eso acota el trabajo de verificación solo si una firma significa una comprobación, algo que el script heredado no garantiza:</p>
+<ul>
+<li><code>OP_CHECKMULTISIG</code> no sabe a qué clave pertenece una firma, de modo que prueba las claves en turno. Un 1-de-20 cuya clave coincidente es la última ejecuta 20 comprobaciones.</li>
+<li>Una comprobación fallida devuelve falso y el script continúa, de modo que un script puede ejecutar comprobaciones destinadas a fallar.</li>
+<li>Un script puede copiar un ítem de la pila por un byte, de modo que una misma firma provista puede comprobarse repetidamente.</li>
+</ul>
+<p>Bajo esas reglas y el límite de 201 operaciones, una entrada podría ejecutar 182 comprobaciones. Un límite por entrada en la política de retransmisión no ayuda, ya que un productor de bloques puede incluir cualquier transacción que satisfaga el consenso.</p>
+<p>Tres reglas eliminan esto:</p>
+<ul>
+<li><code>OP_CHECKPQSIGADD</code> reemplaza a multisig, como hace <code>OP_CHECKSIGADD</code> en BIP 342 <sup><a href="#user-content-fn-bip-0342" id="user-content-fnref-bip-0342" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>. Cada firma se empareja con su clave por posición, de modo que un k-de-n ejecuta exactamente k comprobaciones.</li>
+<li>Una firma no vacía que falla hace que el gasto sea inválido. Solo una firma vacía es falsa, lo cual no cuesta hashing. Esto también impide que un tercero reemplace una firma vacía por otros bytes que evalúen a falso.</li>
+<li>The check budget charges each check the size of a signature against the
+input script. A body cannot copy a signature-sized argument
+(see [Legacy item size]), but the budget does not rely on this: each
+check must be covered by a signature's worth of bytes in the input
+script, however the body arranges its arguments.</li>
+<li>Legacy consensus limits each <code>OP_CHECKMULTISIG</code> to twenty candidate
+keys. PQ bodies have no such opcode. The limit of twenty applies across
+the entire PQ input and counts only checks with non-empty signatures.
+This bounds the verification work that a single input runs in sequence.</li>
+</ul>
+<p>La cota permite a lo sumo 256 verificaciones de firma PQ en un bloque de 2,000,000 bytes. Un bloque lleno de gastos PQ de clave única permite unas 253. No se necesita un presupuesto de verificación por bloque separado ni un conteo de operaciones ponderado.</p>
+<p>Hashing by opcodes such as <code>OP_SHA256</code> is not covered by the budget.
+[Legacy item size] limits what they hash to items of at most 520 bytes, so
+their ratio of bytes hashed to bytes of input is the one legacy scripts
+already allow.</p>
+<h2 id="fixed-evaluation-rules"><a class="hanchor" href="#fixed-evaluation-rules" aria-hidden="true" tabindex="-1">#</a>Fixed evaluation rules</h2>
+<p>ZIP 248 leaves the input script out of the transaction identifier. Without
+minimal pushes, minimal numbers, the <code>OP_IF</code> rule and the requirement of
+exactly one final stack item, a third party could change an input script in
+ways that leave the spend valid. In legacy script several of these are
+relay policy only. Here they are consensus rules, and there are no
+verification flags to choose.</p>
+<p>La variante 0 de sighash fija el digest para cada comprobación de firma en una entrada PQ, de modo que un byte de modo por firma no llevaría información adicional. Un ZIP futuro puede definir otra variante si los firmantes necesitan compromisos diferentes.</p>
+<h2 id="explicit-size-limits"><a class="hanchor" href="#explicit-size-limits" aria-hidden="true" tabindex="-1">#</a>Límites de tamaño explícitos</h2>
+<p>El script heredado limita cada ítem empujado a 520 bytes, lo cual no puede transportar una firma de 7,812 bytes. Ese límite también mantenía pequeños los scripts de entrada y la memoria de la pila sin ninguna regla que lo dijera. Las entradas PQ lo levantan para los argumentos y reemplazan lo que proveía con límites explícitos.</p>
+<p>Un cuerpo puede copiar un ítem con un byte de opcode. En los scripts heredados, 1,000 ítems de a lo sumo 520 bytes mantienen una pila por debajo de unos 520 KB. En una entrada PQ, las copias se limitan a ítems de a lo sumo 520 bytes (véase [Legacy item size]) y los argumentos están acotados por el límite del script de entrada. Sin el límite de copia, 1,000 ítems de 7,812 bytes tomarían unos 7.8 MB. Con estos límites las pilas contienen a lo sumo 278,600 bytes: los argumentos y los literales del cuerpo caben juntos en el script de entrada de 174,080 bytes, y cada una de a lo sumo 201 operaciones añade a lo sumo 520 bytes. <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖡</mi><mi>𝗒</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi></mrow></math> por lo tanto no puede alcanzarse hoy en el formato 0. Establece la cota directamente, de modo que una actualización futura que suba uno de los otros límites no suba la cota de memoria sin decirlo.</p>
+<p>El límite de 170 KiB del script de entrada acota los datos provistos por un gasto, incluidos los argumentos que nunca se someten a verificación de firma. Una firma Bonsai empujada toma 7,815 bytes incluyendo su codificación de empuje. Veinte de esos empujes y un cuerpo empujado de tamaño máximo toman <math><mrow><mn>20</mn><mo>×</mo><mn>7,815</mn><mo>+</mo><mn>10,003</mn><mo>=</mo><mn>166,303</mn></mrow></math> bytes. Esto deja 7,777 bytes para argumentos adicionales bajo consenso, de los cuales 609 bytes caben bajo el límite de retransmisión recomendado. Con un cuerpo más pequeño, la entrada puede contener veintidós empujes del tamaño de una firma y aún tener 2,150 bytes para el cuerpo empujado y otros argumentos. El presupuesto de comprobación independiente limita la entrada a veinte verificaciones de firma en cualquier caso.</p>
+<h2 id="rationale-for-the-signature-operation-count"><a class="hanchor" href="#rationale-for-the-signature-operation-count" aria-hidden="true" tabindex="-1">#</a>Justificación del conteo de operaciones de firma</h2>
+<p>The legacy counter stops at the large pushes of a PQ input script and
+reads the PQ checking opcodes as unknown, so it cannot be used. The count
+defined here is an upper bound on the checks a spend can run: a body has no
+loops, so it cannot run more checks than it has checking opcodes, and it
+cannot run more than its budget. A 2-of-20 with two signatures counts 2.</p>
+<h2 id="rationale-for-the-pq-relay-limits"><a class="hanchor" href="#rationale-for-the-pq-relay-limits" aria-hidden="true" tabindex="-1">#</a>Justificación de los límites de retransmisión PQ</h2>
+<p>La red Chain Signatures de NEAR usa cómputo multiparte (MPC) para producir una sola firma. En octubre de 2026, NEAR reportó un quórum de 11 de 17 operadores <sup><a href="#user-content-fn-near-mpc" id="user-content-fnref-near-mpc" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>. Una alternativa PQ podría dar a cada operador una clave Bonsai separada y hacer cumplir el quórum en el script de gasto. Un gasto 11-de-17 usaría once comprobaciones y cabría en un límite de 15.</p>
+<p>Supóngase que el mismo grupo requería 16 de 17 operadores para autorizar un gasto de recuperación. Eso permitiría que un operador estuviera desconectado. Un límite de retransmisión de 15 mantendría cada uno de esos gastos fuera de los mempools estándar aunque pudiera ser minado. Bajar el umbral para obtener retransmisión permitiría que un grupo más pequeño moviera los fondos. Permitir las veinte comprobaciones que el consenso permite evita esa disyuntiva.</p>
+<p>The byte limit matters independently. Seventeen pushed Bonsai signatures
+alone take 132,855 bytes, more than the 127,228 bytes budgeted for
+fifteen signatures and a maximum-size pushed body.</p>
+<p>Legacy transparent relay policy sizes a large ECDSA multisignature spend
+and rounds up. For a 15-of-15 P2SH spend with compressed public keys,
+zcashd budgets 1,627 bytes for the input script and rounds the limit up
+to 1,650 bytes, leaving 23 bytes of headroom <sup><a href="#user-content-fn-zcashd-relay-size" id="user-content-fnref-zcashd-relay-size" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>.</p>
+<p>El límite de retransmisión PQ recomendado sigue el mismo enfoque. Veinte inserciones de firma y un cuerpo empujado de tamaño máximo ocupan 166,303 bytes. Redondeando hacia arriba al siguiente KiB entero se obtienen 166,912 bytes, dejando 609 bytes para otros argumentos. Por ejemplo, un gasto 20-de-21 necesita un byte adicional para el espacio de la firma vacía de la clave que no firma. Un cuerpo más pequeño deja más espacio para argumentos. El límite de operaciones de firma a nivel de transacción y la comisión por los bytes codificados siguen aplicando.</p>
+<p>Una billetera puede necesitar cuatro monedas confirmadas 10-de-20 para hacer un pago. Cada entrada requiere diez firmas sobre su propio digest, incluso cuando las mismas diez claves autorizan los cuatro gastos. Con el script de umbral descrito anteriormente, cada entrada lleva diez pushes de firma, diez espacios vacíos y una copia del script de gasto. Con una salida P2PKH la transacción ocupa 316,299 bytes, dejando 3,701 bytes bajo el valor predeterminado recomendado. Un pago que gasta dos monedas 20-de-20 con una salida P2PKH también requiere cuarenta firmas y ocupa 314,477 bytes. Un límite de 250,000 bytes excluiría ambos pagos.</p>
+<p>For a payment with only 1-of-20 Bonsai inputs, one P2PKH output, and
+no other bundles, the 320,000-byte limit allows at most <strong>36 inputs</strong>.
+Each input contributes 8,724 bytes, including one signature push,
+nineteen empty slots, and the threshold script containing all twenty
+public keys. With the 91 bytes common to both examples, 36 inputs
+occupy 314,155 bytes and 37 inputs occupy 322,879 bytes. This bound
+depends on the transaction shape and the configured relay limit.</p>
+<h2 id="rationale-for-fees"><a class="hanchor" href="#rationale-for-fees" aria-hidden="true" tabindex="-1">#</a>Rationale for fees</h2>
+<p>A single-key PQ input contributes 7,903 bytes, or 53 logical actions
+under ZIP 317 <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>. The signature accounts for 7,812 of those bytes.
+Discounting them would undercharge for the block space, relay bandwidth
+and archival storage they consume. The spender pays for the input. The
+sender pays for a 42-byte output, compared with 34 bytes for P2PKH.</p>
+<p>En una prueba de rendimiento de un solo hilo en un Apple M4 Max <sup><a href="#user-content-fn-bonsai-verification" id="user-content-fnref-bonsai-verification" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup>, el tiempo mediano de verificación fue de 61.3 microsegundos para una firma Bonsai y de 13.1 microsegundos para una firma ECDSA secp256k1. Dividiendo por 7,903 bytes y por los 150 bytes del tamaño de entrada P2PKH estándar del ZIP 317, respectivamente, se obtiene aproximadamente un onceavo del tiempo de verificación por byte de entrada para Bonsai. Estas mediciones cubren solo la verificación de firmas y no dan motivo para añadir un recargo de verificación separado.</p>
+<h2 id="rationale-for-the-unified-address-receiver"><a class="hanchor" href="#rationale-for-the-unified-address-receiver" aria-hidden="true" tabindex="-1">#</a>Justificación del receptor de dirección unificada</h2>
+<p>El receptor permite que un destinatario publique un destino PQ en el formato de dirección que las billeteras ya analizan.</p>
+<p>Este ZIP permite a los Productores emparejar un receptor PQ solo con Orchard. Un remitente que entienda la Revisión 2 del ZIP 316 pero no reconozca el receptor PQ lo ignora al elegir dónde pagar. Si la dirección también pudiera contener un receptor P2PKH o P2SH, ese remitente podría pagarlo, dejando a un destinatario que pidió autorización poscuántica con fondos autorizados por ECDSA sin que ninguna de las partes lo note.</p>
+<p>Un pago al receptor Orchard es blindado. El destinatario recibe una nota Ironwood diseñada para la recuperación si los logaritmos discretos se rompen. Gastar la nota después de tal ruptura dependería de una futura actualización de red que introduzca un Protocolo de Recuperación <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup>. Las notas de Sapling carecen de esta característica de recuperación, por lo que este ZIP también excluye los receptores de Sapling. Un remitente que no pueda pagar ni el receptor PQ ni el receptor Orchard no puede pagar la dirección.</p>
+<p>A sender cannot select a receiver it does not recognize. Ignoring such
+receivers lets older wallets pay an address that also includes a future
+receiver. Likewise, a wallet can derive an address from the viewing key
+items it recognizes.</p>
+<p>Orchard ranks above the PQ receiver because a shielded payment is private
+now, while a PQ transparent payment is public permanently.</p>
+<p>A typecode distinguishes receivers that a sender must pay differently.
+Paying this receiver means writing a PQ output and copying bytes into it,
+and that is the same for every scheme: the sender never signs with the
+scheme or runs the body, and the output's size, fee and dust threshold do
+not depend on it. The scheme is therefore part of the receiver's data, as
+the contents of a redeem script are invisible to a sender paying a P2SH
+receiver. A wallet that can pay typecode <code>0x04</code> can pay a scheme defined
+later without an update, and the rule that an undefined pair invalidates
+the transaction that creates it makes a mistaken or premature scheme byte
+fail before any funds move. A later format changes the encoding of the
+output a sender writes, so it takes a new typecode.</p>
+<p>The experimental typecode range was not used for the provisional
+value because the shared ZIP 316 test vectors use those values for their
+unknown-receiver cases.</p>
+<p>A watch-only wallet cannot derive further Bonsai public keys from an
+extended public key. The exporter therefore supplies a finite list.
+Keeping earlier entries at their indices ensures that wallets importing
+the same exports agree on every address they derive.</p>
+<p>Listar receivers mantiene cada entrada en 33 bytes sin importar la política de gasto y permite que una billetera detecte pagos sin conocer las claves públicas ni la política. A diferencia del elemento de clave de visualización P2SH del ZIP 316 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316-4" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>, este elemento no permite que los cofirmantes de un multisig reconstruyan de forma independiente los receivers a partir de la política acordada. Deben intercambiar por separado las claves públicas necesarias para construir y verificar la lista. Una billetera de solo lectura también necesita más información sobre el cuerpo para estimar el tamaño de la entrada y la comisión, y para preparar una transacción sin firmar para su firma.</p>
+<h1 id="deployment"><a class="hanchor" href="#deployment" aria-hidden="true" tabindex="-1">#</a>Despliegue</h1>
+<p>Este ZIP está programado para su despliegue como parte de NU8, la actualización de red que sigue a NU7. <math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖠</mi><mi>𝖼</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝖧</mi><mi>𝖾</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗁</mi><mi>𝗍</mi></mrow></math> en cada red es la altura de activación de NU8 en esa red.</p>
+<p>Las entradas y salidas PQ existen solo en transacciones v7, por lo que el formato de transacción v7 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-10" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> DEBE (MUST) estar activo en una red a más tardar cuando NU8 se active allí. Las dos listas PQ son parte de la variante 0 del paquete transparente desde su primer uso. Antes de NU8 ambas listas DEBEN (MUST) estar vacías.</p>
+<p>El esquema de firma que este ZIP integra aún no ha tenido una revisión de seguridad independiente <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-10" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>. El despliegue de este ZIP depende de esa revisión.</p>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>Referencias</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Notas al pie</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Información sobre BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" y "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf">Zcash Protocol Specification, Version 2026.8.0 [NU6.3] or later</a> <a href="#user-content-fnref-protocol" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-protocol-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0274">
+<p><a href="https://github.com/zcash/zips/pull/1520">Draft ZIP 274: Bonsai: A Post-Quantum Transparent Signature Scheme</a> <a href="#user-content-fnref-zip-0274" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0274-2" data-footnote-backref="" aria-label="Back to reference 3-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0274-3" data-footnote-backref="" aria-label="Back to reference 3-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0274-4" data-footnote-backref="" aria-label="Back to reference 3-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0274-5" data-footnote-backref="" aria-label="Back to reference 3-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0274-6" data-footnote-backref="" aria-label="Back to reference 3-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0274-7" data-footnote-backref="" aria-label="Back to reference 3-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-zip-0274-8" data-footnote-backref="" aria-label="Back to reference 3-8" class="data-footnote-backref">↩<sup>8</sup></a> <a href="#user-content-fnref-zip-0274-9" data-footnote-backref="" aria-label="Back to reference 3-9" class="data-footnote-backref">↩<sup>9</sup></a> <a href="#user-content-fnref-zip-0274-10" data-footnote-backref="" aria-label="Back to reference 3-10" class="data-footnote-backref">↩<sup>10</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 4-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 4-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0248-4" data-footnote-backref="" aria-label="Back to reference 4-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0248-5" data-footnote-backref="" aria-label="Back to reference 4-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0248-6" data-footnote-backref="" aria-label="Back to reference 4-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0248-7" data-footnote-backref="" aria-label="Back to reference 4-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-zip-0248-8" data-footnote-backref="" aria-label="Back to reference 4-8" class="data-footnote-backref">↩<sup>8</sup></a> <a href="#user-content-fnref-zip-0248-9" data-footnote-backref="" aria-label="Back to reference 4-9" class="data-footnote-backref">↩<sup>9</sup></a> <a href="#user-content-fnref-zip-0248-10" data-footnote-backref="" aria-label="Back to reference 4-10" class="data-footnote-backref">↩<sup>10</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0333">
+<p><a href="https://github.com/zcash/zips/pull/1521">Draft ZIP 333: Post-Quantum Transparent Key and Address Derivation</a> <a href="#user-content-fnref-zip-0333" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-fips180">
+<p><a href="https://csrc.nist.gov/pubs/fips/180-4/upd1/final">FIPS 180-4: Secure Hash Standard (SHS). National Institute of Standards and Technology, agosto de 2015.</a> <a href="#user-content-fnref-fips180" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0065">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0065.mediawiki">BIP 65: OP_CHECKLOCKTIMEVERIFY</a> <a href="#user-content-fnref-bip-0065" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-bip-0065-2" data-footnote-backref="" aria-label="Back to reference 7-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-bip-0016">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0016.mediawiki">BIP 16: Pay to Script Hash</a> <a href="#user-content-fnref-bip-0016" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0248-pq-coinbase">
+<p><a href="/zip/248/#pq-transparent-coinbase-outputs">ZIP 248: PQ transparent coinbase outputs</a> <a href="#user-content-fnref-zip-0248-pq-coinbase" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0317">
+<p><a href="/zip/317/">ZIP 317: Proportional Transfer Fee Mechanism</a> <a href="#user-content-fnref-zip-0317" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0317-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0316">
+<p><a href="/zip/316/">ZIP 316: Unified Addresses and Unified Viewing Keys</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0316-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0316-3" data-footnote-backref="" aria-label="Back to reference 11-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0316-4" data-footnote-backref="" aria-label="Back to reference 11-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0326">
+<p><a href="/zip/326/">ZIP 326: NU6.3 Consequences for Wallets</a> <a href="#user-content-fnref-zip-0326" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-grover">
+<p>Lov K. Grover, <a href="https://arxiv.org/abs/quant-ph/9605043">A fast quantum mechanical algorithm for database search</a>, STOC 1996. <a href="#user-content-fnref-grover" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-sha1-collision">
+<p>Marc Stevens, Elie Bursztein, Pierre Karpman, Ange Albertini y Yarik Markov, <a href="https://shattered.io/static/shattered.pdf">The first collision for full SHA-1</a>, CRYPTO 2017. <a href="#user-content-fnref-sha1-collision" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bitvm">
+<p><a href="https://github.com/BitVM/BitVM">BitVM</a> <a href="#user-content-fnref-bitvm" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bolt-3">
+<p><a href="https://github.com/lightning/bolts/blob/master/03-transactions.md">BOLT #3: Bitcoin Transaction and Script Formats</a> <a href="#user-content-fnref-bolt-3" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0342">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0342.mediawiki">BIP 342: Validation of Taproot Scripts</a> <a href="#user-content-fnref-bip-0342" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-near-mpc">
+<p>NEAR, <a href="https://www.near.org/blog/chain-signatures-tee">Chain Signatures Now Run Entirely Inside TEEs</a>, 23 de octubre de 2026. <a href="#user-content-fnref-near-mpc" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zcashd-relay-size">
+<p>zcashd v6.11.0, <a href="https://github.com/zcash/zcash/blob/v6.11.0/src/policy/policy.cpp#L92-L99">Standard input script size</a>. <a href="#user-content-fnref-zcashd-relay-size" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bonsai-verification">
+<p><a href="https://bonsai.zakura.com/integration#verification">Bonsai: Signature verification per input byte</a>, 6 de diciembre de 2026. <a href="#user-content-fnref-bonsai-verification" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2005">
+<p><a href="/zip/2005/">ZIP 2005: Ironwood Quantum Recoverability</a> <a href="#user-content-fnref-zip-2005" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
