@@ -9,7 +9,7 @@ import { getExternalPrs, getExternalSources } from "@/lib/data";
 import type { PrMeta } from "@/lib/types";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("External");
-    return ogMetadata({ title: t("title"), description: t("description"), path: "/external/", card: "external" });
+    return ogMetadata({ title: t("title"), path: "/external/", card: "external" });
 }
 function byUpdatedDesc(a: PrMeta, b: PrMeta): number {
     return b.updatedAt.localeCompare(a.updatedAt);
@@ -20,10 +20,10 @@ export default function ExternalIndexPage() {
     const sources = getExternalSources();
     const prs = getExternalPrs();
     return (<>
-      <PageHeader title={t("heading")}/>
+      <PageHeader title={t("title")}/>
 
       {sources.length === 0 && (<p className="mt-6 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
-          {t.rich("noSources", { code: (chunks) => <code className="font-mono text-xs">{chunks}</code> })}
+          {t("noSources")}
         </p>)}
 
       {sources.map((s) => {

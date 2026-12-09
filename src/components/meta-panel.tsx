@@ -102,7 +102,7 @@ export default function MetaPanel({ zip, prs, upgrades, crossrefs, related, comm
                 // for this ZIP/draft; multi-doc PRs fall back to the overview.
                 const href = prPreviewHref(p, zip.slug);
                 return (<li key={p.number} className="min-w-0">
-                  <Link href={href ?? p.url} className="block truncate hover:text-accent" title={href ? t("prPreview", { title: p.title }) : p.title}>
+                  <Link href={href ?? p.url} className="block truncate hover:text-accent" title={p.title}>
                     <span className="font-mono text-accent">#{p.number}</span> {p.title}
                   </Link>
                 </li>);

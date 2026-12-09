@@ -43,7 +43,7 @@ function PrRow({ pr, existingZipNumbers, }: {
       <span className="shrink-0 font-mono text-xs text-faint tabular-nums">
         #{pr.number}
       </span>
-      <Link href={href ?? pr.url} title={href ? t("preview") : undefined} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
+      <Link href={href ?? pr.url} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
         {pr.title}
       </Link>
       {pr.claimed && (<span className="shrink-0 font-mono text-xs text-purple">{t("claimed")}</span>)}

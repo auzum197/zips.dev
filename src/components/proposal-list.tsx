@@ -16,7 +16,7 @@ function ProposalRow({ p }: {
     const href = preview ? `${prBaseHref(pr)}/${preview.slug}/` : pr.url;
     const source = pr.source ? getExternalSource(pr.source) : undefined;
     return (<li className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-border-subtle py-2.5">
-      <Link href={href} title={preview ? t("preview") : undefined} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
+      <Link href={href} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
         {title}
       </Link>
       {source && (<Badge variant="secondary" title={t("watchedFrom", { repo: source.repo })}>

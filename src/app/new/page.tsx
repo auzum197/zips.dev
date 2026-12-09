@@ -7,7 +7,7 @@ import PageHeader from "@/components/page-header";
 import { getNewProposals } from "@/lib/data";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("New");
-    return ogMetadata({ title: t("title"), description: t("description"), path: "/new/", card: "new" });
+    return ogMetadata({ title: t("title"), path: "/new/", card: "new" });
 }
 export default function NewPage() {
     const t = useTranslations("New");

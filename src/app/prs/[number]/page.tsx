@@ -70,7 +70,7 @@ function PreviewRow({ pr, pv }: {
       <span className="shrink-0 font-mono text-xs text-accent">
         {isZip ? `ZIP ${Number(pv.slug.slice(4))}` : pv.slug}
       </span>
-      <Link href={`/prs/${pr.number}/${pv.slug}/`} title={tc("preview")} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
+      <Link href={`/prs/${pr.number}/${pv.slug}/`} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
         {localPreviewTitle(pr, pv, locale)}
       </Link>
       <PreviewBadge pv={pv} base={base}/>

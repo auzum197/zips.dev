@@ -113,9 +113,6 @@ export default async function ExternalPrDocPage({ params, }: {
               {tc("viewOnGithub")}
             </a>
           </div>
-          <p className="mt-2 text-[0.8125rem] text-faint">
-            {te("unofficial", { repo: pr.repo, number: pr.number })}
-          </p>
           {hasToc && (<div className="min-[70rem]:hidden">
               <ZipToc headings={headings} floating/>
             </div>)}

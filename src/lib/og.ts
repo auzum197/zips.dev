@@ -30,11 +30,11 @@ const fitTitle = (text: string, max = 68) => {
 // openGraph wholesale instead of merging it with the layout's, so every page
 // needs the whole object.
 //
-// Section pages pass a description and a card slug from og-cards.json.
+// Section pages pass a card slug from og-cards.json.
 // Dynamic pages pass the page's doc card (zip-32, pr-1435, draft-<slug>,
 // upgrade-<id>, external-<id>) — a card `pnpm og` draws from the synced data
-// with the page's real title. They also leave out the description: the
-// layout description fills og:description.
+// with the page's real title. A page with no description gets the
+// layout description in og:description.
 export function ogMetadata(opts: {
     title: string;
     description?: string;
