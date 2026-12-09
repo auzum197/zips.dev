@@ -38,12 +38,11 @@ export default async function ExternalSourcePage({ params, }: {
     if (!s)
         notFound();
     const prs = getExternalPrsForSource(s.id);
-    const t = await getTranslations("External");
     const tc = await getTranslations("Common");
     return (<div className="mx-auto max-w-[88rem]">
       <PageHeader title={<>
           {s.label}{" "}
-          <span className="font-mono text-base font-normal text-faint">{s.repo}</span>
+          <a href={`https://github.com/${s.repo}`} className="font-mono text-base font-normal text-faint underline underline-offset-2">{s.repo}</a>
         </>}/>
       {s.error && (<p className="mt-4 rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">
           {tc("dataUnavailable")}
@@ -54,9 +53,5 @@ export default async function ExternalSourcePage({ params, }: {
         ? (<p className="text-sm text-muted-foreground">{tc("noOpenPrs")}</p>)
         : <PrList prs={prs}/>}
       </div>
-
-      <p className="mt-10 text-[0.8125rem] text-faint">
-        {t.rich("sourceFooter", { repo: s.repo, link: (chunks) => <a className="underline underline-offset-2" href={`https://github.com/${s.repo}`}>{chunks}</a> })}
-      </p>
     </div>);
 }

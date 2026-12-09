@@ -25,7 +25,7 @@ export const metadata: Metadata = {
         default: SITE,
         template: `${SITE}: %s`,
     },
-    description: "Unofficial explorer for Zcash Improvement Proposals: rendered ZIPs, open PRs, implementations, and network upgrade timelines.",
+    description: "Unofficial explorer for Zcash Improvement Proposals",
     openGraph: {
         url: "/",
         siteName: SITE,

@@ -9,5 +9,6 @@
 ## Interface copy
 
 - Titles and subtitles have no clarifications. A necessary clarification goes in the text of the document; the others are left out.
+- Readers are experts. A string says only what the page does not already show.
 - State what a thing is, in positive terms: "New documents added by open PRs".
-- No mid-dots (`·`) or pipes (`|`) as separators. Write the text so that it needs no separator.
+- No em dashes or semicolons. No mid-dots (`·`) or pipes (`|`) as separators. Write the text so that it needs no separator.

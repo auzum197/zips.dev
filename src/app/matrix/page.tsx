@@ -7,7 +7,7 @@ import PageHeader from "@/components/page-header";
 import { getImplementations, getNumberedZips } from "@/lib/data";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("Matrix");
-    return ogMetadata({ title: t("title"), description: t("description"), path: "/matrix/", card: "matrix" });
+    return ogMetadata({ title: t("title"), path: "/matrix/", card: "matrix" });
 }
 export default function MatrixPage() {
     const t = useTranslations("Matrix");

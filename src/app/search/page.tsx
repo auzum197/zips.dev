@@ -7,7 +7,7 @@ import SearchBox from "@/components/search-box";
 import PageHeader from "@/components/page-header";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("Search");
-    return ogMetadata({ title: t("title"), description: t("description"), path: "/search/", card: "search" });
+    return ogMetadata({ title: t("title"), path: "/search/", card: "search" });
 }
 export default function SearchPage() {
     const t = useTranslations("Search");

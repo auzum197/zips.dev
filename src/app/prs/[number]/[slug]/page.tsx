@@ -119,9 +119,6 @@ export default async function PrDocPage({ params, }: {
               {tc("viewOnGithub")}
             </a>
           </div>
-          <p className="mt-2 text-[0.8125rem] text-faint">
-            {t("unofficial")}
-          </p>
           {hasToc && (<div className="min-[70rem]:hidden">
               <ZipToc headings={headings} floating/>
             </div>)}

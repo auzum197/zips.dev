@@ -12,7 +12,7 @@ import { getDrafts, getExternalPrs, getExternalSource, getExternalSources, prPre
 import type { PrMeta, PrPreview } from "@/lib/types";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("Drafts");
-    return ogMetadata({ title: t("title"), description: t("description"), path: "/drafts/", card: "drafts" });
+    return ogMetadata({ title: t("title"), path: "/drafts/", card: "drafts" });
 }
 export default function DraftsPage() {
     const t = useTranslations("Drafts");

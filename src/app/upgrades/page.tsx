@@ -7,7 +7,7 @@ import PageHeader from "@/components/page-header";
 import { getUpgrades } from "@/lib/data";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("Upgrades");
-    return ogMetadata({ title: t("title"), description: t("description"), path: "/upgrades/", card: "upgrades" });
+    return ogMetadata({ title: t("title"), path: "/upgrades/", card: "upgrades" });
 }
 export default function UpgradesPage() {
     const t = useTranslations("Upgrades");

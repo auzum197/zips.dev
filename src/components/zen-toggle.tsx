@@ -46,7 +46,7 @@ export default function ZenToggle() {
         }
         catch { }
     }
-    return (<Button type="button" variant="ghost" size="sm" onClick={toggle} aria-pressed={zen} title={t(zen ? "zenExit" : "zenEnter")} className="zen:pointer-events-auto zen:bg-background/70 aria-pressed:bg-muted aria-pressed:text-foreground">
+    return (<Button type="button" variant="ghost" size="sm" onClick={toggle} aria-pressed={zen} title={zen ? t("zenExit") : undefined} className="zen:pointer-events-auto zen:bg-background/70 aria-pressed:bg-muted aria-pressed:text-foreground">
       {t("zen")}
     </Button>);
 }
