@@ -380,6 +380,11 @@ value for the existing <span class="docutils literal">bundleType</span>.</p></li
 identifier, if effecting data is present.</p></li>
 <li><p>Define the digest algorithm for the bundle's contribution to the authorizing
 data commitment, if authorizing data is present.</p></li>
+<li><p>If the authorizing data contains <span class="docutils literal">sighashInfo</span> fields, define the sighash
+variants available to the bundle's signers and the <span class="docutils literal">associatedData</span> of
+each. If sighash variant 0 has nonempty <span class="docutils literal">associatedData</span>, state this, and
+state that rule 3 in <a class="reference internal" href="#bundle-aware-parsing-rules">Bundle-aware parsing rules</a> does not apply to the
+bundle.</p></li>
 </ol>
 <p>A bundle type MUST NOT permit entries in <span class="docutils literal">mAuthBundles</span> unless it also permits
 entries in <span class="docutils literal">mEffectBundles</span>. That is, authorizing data cannot exist without
@@ -855,10 +860,10 @@ whether the <span class="docutils literal">BundleData</span> occurs in <span cla
 </section>
 <h2 id="parsing-rules"><a class="hanchor" href="#parsing-rules" aria-hidden="true" tabindex="-1">#</a>Parsing Rules</h2>
 <p>The rules in this section are requirements on the byte encoding of a v7
-transaction. A byte stream that violates any of these rules is not a
-well-formed v7 transaction and MUST be rejected by any parser, regardless
-of which bundle types the parser understands. Enforcement of these rules
-is what makes it safe for a wallet to parse, identify, and compute the
+transaction. A byte stream that violates any rule in the following list is
+not a well-formed v7 transaction and MUST be rejected by any parser,
+regardless of which bundle types the parser understands. Enforcement of these
+rules is what makes it safe for a wallet to parse, identify, and compute the
 transaction identifier for a transaction containing bundle types that the
 wallet does not itself implement.</p>
 <ul class="simple">
@@ -986,6 +991,37 @@ Sapling, Orchard, Ironwood, and fee bundles, respectively. In v7 transactions,
   <mo>=</mo>
   <mn>5</mn>
 </math> as defined in the table above.</p>
+<h3 id="bundle-aware-parsing-rules"><a class="hanchor" href="#bundle-aware-parsing-rules" aria-hidden="true" tabindex="-1">#</a>Bundle-aware parsing rules</h3>
+<p>The rules in this subsection apply only to a parser that decodes a bundle's
+<span class="docutils literal">vBundleData</span> payloads. A parser that does not understand a bundle's type
+and variant does not decode that bundle's payloads. Such a parser reads each
+of those payloads as <span class="docutils literal">nBundleDataLen</span> opaque bytes, and does not apply these
+rules to those payloads. A full validator decodes every payload of every
+bundle in a transaction that it accepts, and so applies these rules to every
+payload.</p>
+<ol class="arabic simple">
+<li><p>A parser that decodes a <span class="docutils literal">vBundleData</span> payload MUST consume exactly
+<span class="docutils literal">nBundleDataLen</span> bytes. The parser MUST reject the transaction if a field
+of the payload is missing or truncated, or if bytes remain after the
+payload's last field.</p></li>
+<li><p>A parser that decodes a bundle's authorizing data MUST reject the
+transaction if a <span class="docutils literal">sighashInfo</span> field in that data has zero bytes. Such a
+field has no <span class="docutils literal">sighashVariant</span>.</p></li>
+<li><p>The transparent, Sapling, Orchard, and Ironwood bundles at
+<span class="docutils literal">bundleVariant = 0</span> define sighash variant 0 with empty
+<span class="docutils literal">associatedData</span>. A parser that decodes the authorizing data of one of
+these bundles MUST reject the transaction if a <span class="docutils literal">sighashInfo</span> field in
+that data specifies sighash variant 0 with nonempty <span class="docutils literal">associatedData</span>.</p></li>
+</ol>
+<aside class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Bundle-aware parsing rule 3 applies only to the bundles named in it. A ZIP
+that registers another bundle type or variant can define nonempty
+<span class="docutils literal">associatedData</span> for its sighash variant 0. A parser that applies rule 3
+to that bundle's <span class="docutils literal">sighashInfo</span> fields rejects valid transactions, so the
+parser needs an update before it decodes that bundle.</p>
+</aside>
+</section>
 <h3 id="shielded-balancing-values"><a class="hanchor" href="#shielded-balancing-values" aria-hidden="true" tabindex="-1">#</a>Shielded balancing values</h3>
 <p>The logical Sapling, Orchard, and Ironwood balancing values are signed integers
 measured in zatoshis, as defined in the 'Balance and Binding Signature' sections
@@ -1365,6 +1401,12 @@ variant 0, the <span class="docutils literal">hash_type</span> byte of every non
 <span class="docutils literal">pq_in_auth</span> MUST specify sighash variant 0.</p></li>
 <li><p>Every Sapling, Orchard, or Ironwood effecting bundle MUST have a corresponding
 entry in <span class="docutils literal">mAuthBundles</span>.</p></li>
+<li><p>For each bundle, every <span class="docutils literal">sighashInfo</span> field in the bundle's authorizing data
+MUST specify a <span class="docutils literal">sighashVariant</span> that is defined for the bundle's
+<span class="docutils literal">(bundleType, bundleVariant)</span> pair. The specified <span class="docutils literal">sighashVariant</span> MUST
+be active in the consensus epoch of the block containing the
+transaction. The field's <span class="docutils literal">associatedData</span> MUST have the form defined for
+that <span class="docutils literal">sighashVariant</span>.</p></li>
 <li><p>A coinbase transaction MUST NOT spend any transparent output. If a
 transparent bundle is present in a coinbase transaction, its effecting data
 MUST have <span class="docutils literal">tx_in_count = 0</span> and <span class="docutils literal">pq_in_count = 0</span>.</p></li>
@@ -3296,8 +3338,8 @@ transactions in the block chain.</p>
 <p>This ZIP introduces sighash algorithm variants. Where previously each
 transaction version had a single associated sighash algorithm, going forward it
 is possible for signers to use any sighash algorithm within the closed set
-specified for a given transaction version (and made available in consensus via
-network upgrades).</p>
+specified for a given transaction version. A sighash variant can be added to
+that set, or removed from it, in a network upgrade.</p>
 <p>The sighash variant is encoded as a single byte alongside any associated data
 that the sighash algorithm variant requires (for deterministically computing the
 digest):</p>
@@ -3660,6 +3702,10 @@ that is valid at the height at which the transaction is expected to be mined,
 and that supports every protocol feature the transaction requires. A wallet
 SHOULD use the v7 transaction format only for transactions that require a
 feature that no older valid format supports.</p>
+<p>A wallet MUST NOT sign with a sighash variant that is not active in the
+consensus epoch in which it expects the transaction to be mined. If a sighash
+variant that a wallet uses is removed in a network upgrade, the wallet needs to
+be updated to use the replacement variant.</p>
 </section>
 <h3 id="rationale-for-choice-of-transaction-format"><a class="hanchor" href="#rationale-for-choice-of-transaction-format" aria-hidden="true" tabindex="-1">#</a>Rationale for choice of transaction format</h3>
 <details>
@@ -3701,6 +3747,20 @@ instead depends on the supplied bundle digests being correct.</p>
 <p>Recognizing a bundle type identifies the affected value pool or protocol
 component, but does not imply that the wallet understands or can operate
 under the semantics of an unsupported variant.</p>
+<p>A new sighash variant for an existing <span class="docutils literal">(bundleType, bundleVariant)</span> pair
+can become available in a later network upgrade, without a new transaction
+version. A wallet can therefore find a <span class="docutils literal">sighashInfo</span> field with a nonzero
+<span class="docutils literal">sighashVariant</span> that the wallet does not implement, in a bundle whose type
+and variant the wallet understands. <a class="reference internal" href="#parsing-rules">Parsing Rules</a> permit such a field, so
+the wallet can parse the transaction. Under <a class="reference internal" href="#bundle-local-rules">Bundle-local rules</a>, a full
+validator rejects a <span class="docutils literal">sighashVariant</span> that is not defined for the bundle and
+active in the block's consensus epoch. A wallet that is not a full validator
+does not need to apply that <span class="docutils literal">sighashVariant</span> rule in order to parse the
+transaction.</p>
+<p>A wallet cannot compute the digest for a signature that uses an unrecognized
+sighash variant. A variant 0 digest commits to effecting data and spent
+outputs, but not to authorizing data. A wallet can therefore still compute
+the digest for each signature whose <span class="docutils literal">sighashInfo</span> specifies variant 0.</p>
 <p>A wallet MUST NOT construct or sign a transaction containing a bundle type or
 variant that it does not fully understand.</p>
 </section>
@@ -3725,10 +3785,6 @@ sequences take their lengths from the effecting data:</p>
 <li><p>in each Orchard protocol bundle, <span class="docutils literal">vSpendAuthSigsOrchard</span> has
 <span class="docutils literal">nActionsOrchard</span> elements.</p></li>
 </ul>
-<p>Decoding a recognized <span class="docutils literal">vBundleData</span> payload MUST consume exactly
-<span class="docutils literal">nBundleDataLen</span> bytes; missing fields, truncated fields, or trailing bytes
-MUST cause rejection. Unsupported payloads are treated as opaque byte arrays
-of their declared lengths.</p>
 <h3 id="transparent-bundle"><a class="hanchor" href="#transparent-bundle" aria-hidden="true" tabindex="-1">#</a>Transparent Bundle</h3>
 <p>The transparent bundle contains legacy and post-quantum (PQ) inputs and
 outputs. Throughout this ZIP, transparent inputs and outputs include both
@@ -3917,6 +3973,8 @@ authorize spending of the referenced transparent inputs.</p>
 </tr>
 </tbody>
 </table>
+<p>The element <span class="docutils literal">tx_in_auth[i]</span> corresponds to the transparent input
+<span class="docutils literal">tx_in_effecting[i]</span> in the effecting data.</p>
 <p>The element <span class="docutils literal">pq_in_auth[i]</span> corresponds to the PQ input
 <span class="docutils literal">pq_in_effecting[i]</span> in the effecting data.</p>
 <h5 id="transparentinputauth">TransparentInputAuth</h5>
@@ -4742,9 +4800,19 @@ depending on context.</p></td>
 </tr>
 </tbody>
 </table>
-<p>The 1:1 correspondences between Sapling authorizing-data elements and the
-elements of the corresponding effecting data are required by the parsing
-rules in <a class="reference internal" href="#parsing-rules">Parsing Rules</a>.</p>
+<p>In a Sapling bundle, authorizing-data elements and effecting-data elements
+correspond by index:</p>
+<ul class="simple">
+<li><p>the proof at index <math xmlns="http://www.w3.org/1998/Math/MathML">
+  <mi>i</mi>
+</math> in <span class="docutils literal">vSpendProofsSapling</span> and the signature
+<span class="docutils literal">vSpendAuthSigsSapling[i]</span> correspond to the Spend <span class="docutils literal">vSpendsSapling[i]</span>;</p></li>
+<li><p>the proof at index <math xmlns="http://www.w3.org/1998/Math/MathML">
+  <mi>i</mi>
+</math> in <span class="docutils literal">vOutputProofsSapling</span> corresponds to the
+Output <span class="docutils literal">vOutputsSapling[i]</span>.</p></li>
+</ul>
+<p>The lengths of these sequences are given in <a class="reference internal" href="#bundle-definitions">Bundle Definitions</a>.</p>
 </section>
 </section>
 <h4 id="sapling-sighash-algorithms"><a class="hanchor" href="#sapling-sighash-algorithms" aria-hidden="true" tabindex="-1">#</a>Sapling Sighash Algorithms</h4>
@@ -5134,9 +5202,17 @@ depending on context.</p></td>
 </tr>
 </tbody>
 </table>
-<p>The 1:1 correspondences between the authorizing-data elements of an Orchard
-protocol bundle and the elements of the corresponding effecting data are
-required by the parsing rules in <a class="reference internal" href="#parsing-rules">Parsing Rules</a>.</p>
+<p>In an Orchard protocol bundle, authorizing-data elements and effecting-data
+elements correspond by index:</p>
+<ul class="simple">
+<li><p>the signature <span class="docutils literal">vSpendAuthSigsOrchard[i]</span> corresponds to the action
+<span class="docutils literal">vActionsOrchard[i]</span>;</p></li>
+<li><p>the proofs aggregated in <span class="docutils literal">proofsOrchard</span> are ordered so that the proof at
+index <math xmlns="http://www.w3.org/1998/Math/MathML">
+  <mi>i</mi>
+</math> corresponds to the action <span class="docutils literal">vActionsOrchard[i]</span>.</p></li>
+</ul>
+<p>The length of <span class="docutils literal">vSpendAuthSigsOrchard</span> is given in <a class="reference internal" href="#bundle-definitions">Bundle Definitions</a>.</p>
 </section>
 </section>
 <h4 id="orchard-protocol-sighash-algorithms"><a class="hanchor" href="#orchard-protocol-sighash-algorithms" aria-hidden="true" tabindex="-1">#</a>Orchard Protocol Sighash Algorithms</h4>

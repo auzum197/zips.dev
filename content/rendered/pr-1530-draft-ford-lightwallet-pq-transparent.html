@@ -1,0 +1,601 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT", "SHOULD", and "MAY" in this document are
+to be interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only when,
+they appear in all capitals.</p>
+<p>The terms "Mainnet" and "Testnet" are to be interpreted as described in
+§ 3.12 ‘Mainnet and Testnet’ of the Zcash Protocol Specification
+<sup><a href="#user-content-fn-protocol-networks" id="user-content-fnref-protocol-networks" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>.</p>
+<p>The term "light client" is to be interpreted as described in ZIP 307
+<sup><a href="#user-content-fn-zip-0307" id="user-content-fnref-zip-0307" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>. The terms "v7 transaction" and "bundle type" are to be
+interpreted as described in ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. The terms "PQ output",
+"PQ input", "PQ coin", "format", "scheme", "commitment", "body", and
+"PQ receiver" are to be interpreted as described in ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>.
+The terms "Unified Address", "Revision 2", and "Metadata Item" are to be
+interpreted as described in ZIP 316 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>.</p>
+<p>This document defines the following terms:</p>
+<dl><dt>Light wallet server</dt><dd>A proxy server (in ZIP 307 <sup><a href="#user-content-fn-zip-0307" id="user-content-fnref-zip-0307-2" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> terminology) implementing the
+<code>CompactTxStreamer</code> gRPC service defined in <code>lightwallet-protocol</code>
+<sup><a href="#user-content-fn-lightwallet-protocol" id="user-content-fnref-lightwallet-protocol" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>, serving compact blocks and optionally
+address-indexed transparent queries.</dd><dt>Shared outpoint index</dt><dd>The zero-based index of an output in a v7 transaction's unified
+transparent outpoint space. If the transaction's transparent bundle has
+<math><mi>n</mi></math> legacy transparent outputs and <math><mi>m</mi></math> PQ outputs, the legacy outputs
+occupy indices <math><mrow><mn>0</mn><mi>…</mi><mi>n</mi><mo>−</mo><mn>1</mn><mtext>,</mtext></mrow></math> and PQ output <math><mrow><mi>j</mi><mo>∈</mo><mrow><mo fence="true" form="prefix" stretchy="false">{</mo><mn>0</mn><mi>…</mi><mi>m</mi><mo>−</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">}</mo></mrow></mrow></math>
+occupies index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mtext>.</mtext></mrow></math></dd><dt>PQ lookup address</dt><dd>A ZIP 316 Revision 2 transparent-including Unified Address (<code>tu</code> on
+Mainnet or <code>tutest</code> on Testnet) whose only receiver item is a single PQ
+receiver (provisional typecode <code>0x04</code>, ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>), optionally
+accompanied by valid ZIP 316 Metadata Items. Implementations that support
+Regtest use the corresponding <code>zcash_address</code> human-readable part
+(<code>turegtest</code>).</dd><dt>Canonical PQ lookup address</dt><dd>The lowercase encoding of a PQ lookup address with no Metadata Items,
+using the human-readable part of the active network.</dd></dl>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>This ZIP specifies additive extensions to <code>lightwallet-protocol</code>
+<sup><a href="#user-content-fn-lightwallet-protocol" id="user-content-fnref-lightwallet-protocol-2" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> for the post-quantum (PQ) transparent inputs and
+outputs defined in ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-3" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> and the explicit v7 transaction fees
+defined in ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-2" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> and ZIP 2002 <sup><a href="#user-content-fn-zip-2002" id="user-content-fnref-zip-2002" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup>.</p>
+<p>For compact block scanning, this ZIP adds <code>CompactPqTxOut</code>,
+<code>CompactTx.pqVin</code>, <code>CompactTx.pqVout</code>, <code>PoolType.PQ_TRANSPARENT</code>, and
+<code>LightdInfo.pqCompactSupport</code>. A light client can verify compact PQ support
+and fetch PQ transparent data from <code>GetBlockRange</code> and <code>GetMempoolTx</code>
+without disclosing its PQ receivers or addresses to the server. Each
+<code>CompactPqTxOut</code> carries its shared outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi></mrow></math> so clients can
+track spends even when legacy <code>vout</code> is omitted.</p>
+<p>For address-indexed lookups, this ZIP adds
+<code>LightdInfo.pqTransparentSupport</code>, adds <code>PqOutputData</code> to
+<code>GetAddressUtxosReply</code>, and extends the existing transparent address RPCs
+to accept PQ lookup addresses and return both funding and spending
+transactions. This lets wallets reuse existing transparent UTXO, balance,
+and transaction lookup paths, with the same privacy trade-off as legacy
+transparent address queries: the server learns which PQ receivers the
+client queries.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>ZIP 307 <sup><a href="#user-content-fn-zip-0307" id="user-content-fnref-zip-0307-3" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> introduced the Zcash light client protocol for Sapling.
+Later protocol additions (Orchard compact actions, transparent compact
+outputs and <code>PoolType</code> filtering, Ironwood support, and <code>GetStandardFee</code>)
+were specified in <code>zcash/lightwallet-protocol</code> <sup><a href="#user-content-fn-lightwallet-protocol" id="user-content-fnref-lightwallet-protocol-3" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>.
+For NU8 <sup><a href="#user-content-fn-zip-0280" id="user-content-fnref-zip-0280" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup>, ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-4" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> adds post-quantum transparent
+inputs and outputs to the v7 transparent bundle. Existing light client
+messages cannot represent these coins for three reasons:</p>
+<ul>
+<li>A PQ output does not carry a <code>scriptPubKey</code>. Instead, it carries a value,
+a <code>format</code> byte, a <code>scheme</code> byte, and a 32-byte <code>commitment</code> to the PQ
+spending script (its <em>body</em>), which is revealed and executed only when
+the coin is spent. Existing <code>TxOut</code> and <code>GetAddressUtxosReply</code> messages
+assume a <code>scriptPubKey</code> byte string.</li>
+<li>Legacy transparent outputs and PQ outputs share a single outpoint index
+space within a v7 transaction. PQ output <math><mi>j</mi></math> has outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mtext>,</mtext></mrow></math>
+where <math><mi>n</mi></math> is the number of legacy transparent outputs in that
+transaction. If a server prunes legacy <code>vout</code> during compact streaming, a
+client cannot determine <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi></mrow></math> unless the server sends it.</li>
+<li>The existing transparent address methods accept only legacy t-addresses.
+<code>GetAddressUtxos</code> replies encode a <code>scriptPubKey</code>, the balance methods
+return an amount, and the history methods return raw transactions.
+Without explicit capability flags and error rules, a wallet talking to an
+older server could mistake an empty response for a zero balance or an
+unused receiver.</li>
+</ul>
+<p>Separately, ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-3" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> and ZIP 2002 <sup><a href="#user-content-fn-zip-2002" id="user-content-fnref-zip-2002-2" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> record a v7
+transaction's fee explicitly as the value pool delta of bundle type <code>5</code>,
+variant <code>0</code>. Even a stateless server can therefore populate <code>CompactTx.fee</code>
+for non-coinbase v7 transactions that spend transparent or PQ inputs,
+provided coinbase transactions (whose fee delta records fees collected
+rather than paid) are handled separately.</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<ul>
+<li>When a light client scans PQ outputs and spends through <code>GetBlockRange</code>
+or <code>GetMempoolTx</code> with <code>PoolType.PQ_TRANSPARENT</code>, it matches its watched
+receivers locally. The server learns that the client requested PQ
+transparent data, which height ranges it requested, request timing, and
+any targeted <code>GetTransaction</code> follow-ups, but not which receivers the
+client watches.</li>
+<li>A light client that calls <code>GetTaddressTransactions</code>, <code>GetTaddressTxids</code>,
+<code>GetTaddressBalance</code>, <code>GetTaddressBalanceStream</code>, <code>GetAddressUtxos</code>, or
+<code>GetAddressUtxosStream</code> with PQ lookup addresses discloses every queried
+<code>(scheme, commitment)</code> pair to the server. Sending multiple addresses in
+one request or over one connection lets the server link those receivers
+and observe the client's discovery window (ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>). This is
+the same disclosure model as legacy transparent address RPCs.</li>
+<li>If a client sends Mainnet PQ lookup addresses to a server on another
+network without checking <code>LightdInfo.chainName</code> first, or sends Testnet
+PQ lookup addresses to a Regtest server that also reports <code>"test"</code>, the
+server learns those commitments before rejecting the address prefix.</li>
+<li>Returning canonical lowercase, metadata-free addresses in server replies
+avoids reflecting client-supplied metadata (such as Address Expiry) or
+casing back in UTXO responses.</li>
+</ul>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>Existing clients continue to decode responses, keep the empty-filter pool
+default, and see no change in the meaning of existing fields. Unary
+<code>GetBlock</code> responses may carry the new PQ fields, and <code>CompactTx.fee</code> may
+be populated for v7 transactions.</li>
+<li>Servers advertise compact PQ support and address-indexed PQ support
+explicitly with separate default-false capability flags, and reject
+unsupported PQ requests rather than silently omitting PQ data.</li>
+<li>Compact PQ outputs carry their shared outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi></mrow></math> regardless
+of whether legacy transparent outputs are included in the response.</li>
+<li>Both compact scanning and address-indexed lookup work over existing
+<code>CompactTxStreamer</code> RPC methods, and address-indexed history returns both
+funding and spending transactions.</li>
+<li>PQ lookup address parsing follows ZIP 316 Revision 2 and ZIP 273
+(typecode <code>0x04</code>, 33-byte <code>scheme || commitment</code>), bounds input size
+against <code>F4Jumble</code> cost, and does not hardcode a single format-0
+signature scheme in its wire format.</li>
+<li><code>CompactTx.fee</code> reports non-coinbase v7 explicit fees when they fit in a
+32-bit unsigned integer and never reports coinbase fee collection as a
+fee paid.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<ul>
+<li>Updating ZIP 307 <sup><a href="#user-content-fn-zip-0307" id="user-content-fnref-zip-0307-4" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> to document pre-NU8 <code>lightwallet-protocol</code>
+revisions (Orchard, legacy transparent compact data, Ironwood, or
+<code>GetStandardFee</code>).</li>
+<li>Consensus validation of PQ outputs, PQ scripts, or Bonsai signatures, and
+wallet key derivation or signing budgets (specified in ZIP 248
+<sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-4" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-5" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>, and ZIP 333
+<sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>).</li>
+<li>Private Information Retrieval (PIR) for transparent or PQ UTXOs, or
+authenticated block header and transaction inclusion proofs.</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<p>This specification defines additions to <code>compact_formats.proto</code> and
+<code>service.proto</code> (package <code>cash.z.wallet.sdk.rpc</code>) in <code>lightwallet-protocol</code>
+<sup><a href="#user-content-fn-lightwallet-protocol" id="user-content-fnref-lightwallet-protocol-4" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>. Field numbers are assigned relative to
+<code>lightwallet-protocol</code> v0.6.0.</p>
+<p>Servers supporting these extensions target ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-5" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> v7
+transactions with <code>nVersionGroupId = 0x8787A320</code> and the ZIP 273
+<sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-6" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> PQ transparent bundle layout. If a server maintains a
+persistent compact-block cache that was populated before PQ fields were
+extracted, the server MUST rebuild that cache before advertising
+<code>pqCompactSupport = true</code>, or else keep <code>pqCompactSupport = false</code> and
+reject <code>PQ_TRANSPARENT</code> requests.</p>
+<h2 id="capability-discovery"><a class="hanchor" href="#capability-discovery" aria-hidden="true" tabindex="-1">#</a>Capability Discovery</h2>
+<p><code>LightdInfo</code> in <code>service.proto</code> adds fields <code>19</code> and <code>20</code>:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> LightdInfo</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">    // Existing fields 1..18 unchanged.</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bool</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pqTransparentSupport </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 19</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bool</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pqCompactSupport </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 20</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<ul>
+<li>A server MUST set <code>pqTransparentSupport</code> (field <code>19</code>) to <code>true</code> if and
+only if its transparent address RPCs accept valid PQ lookup addresses for
+the active network and populate <code>GetAddressUtxosReply.pq</code> (field <code>7</code>) for
+PQ coins.</li>
+<li>A server MUST set <code>pqCompactSupport</code> (field <code>20</code>) to <code>true</code> if and only
+if <code>GetBlock</code>, <code>GetBlockRange</code>, and <code>GetMempoolTx</code> extract and serve
+<code>CompactTx.pqVin</code> and <code>CompactTx.pqVout</code> for all v7 transactions in the
+served chain and mempool.</li>
+<li><code>lightwalletProtocolVersion</code> (field <code>18</code>) SHOULD report the version of
+<code>lightwallet-protocol</code> served by the instance once a release containing
+these extensions is tagged.</li>
+<li><code>chainName</code> (field <code>4</code>) SHOULD identify the served network (<code>"main"</code> for
+Mainnet, <code>"test"</code> for Testnet). Implementations serving Regtest commonly
+report <code>"test"</code> (matching Zebra, Zakura, and <code>service.proto</code>) or
+<code>"regtest"</code>.</li>
+<li>Before sending <code>PoolType.PQ_TRANSPARENT</code> or any PQ lookup address, a
+client MUST call <code>GetLightdInfo</code> and confirm that <code>chainName</code> is
+consistent with its network. If <code>chainName</code> is <code>"test"</code>, the client MUST
+also confirm the network's genesis block hash (for example, by checking
+the <code>prevHash</code> of block 1) before sending any PQ lookup address.</li>
+<li>Before trusting a <code>PQ_TRANSPARENT</code> compact scan as covering a block
+range, a client MUST verify that <code>LightdInfo.pqCompactSupport</code> is <code>true</code>.</li>
+<li>Before sending any PQ lookup address, a client MUST verify that
+<code>LightdInfo.pqTransparentSupport</code> is <code>true</code>.</li>
+</ul>
+<h2 id="compact-block-and-transaction-extensions"><a class="hanchor" href="#compact-block-and-transaction-extensions" aria-hidden="true" tabindex="-1">#</a>Compact Block and Transaction Extensions</h2>
+<h3 id="compactpqtxout"><a class="hanchor" href="#compactpqtxout" aria-hidden="true" tabindex="-1">#</a><code>CompactPqTxOut</code></h3>
+<p><code>compact_formats.proto</code> adds <code>CompactPqTxOut</code> to represent one entry of a
+v7 transaction's PQ output list (ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-7" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>):</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactPqTxOut</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> value </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> format </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> scheme </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> commitment </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<p>For PQ output <math><mi>j</mi></math> (zero-based, in list order) of a v7 transaction whose
+transparent bundle has <math><mi>n</mi></math> legacy transparent outputs:</p>
+<ul>
+<li><code>value</code> (field <code>1</code>) MUST be the output's value in zatoshis.</li>
+<li><code>format</code> (field <code>2</code>) MUST be the output's 1-byte <code>format</code> value (<code>0</code> for
+ZIP 273 format 0).</li>
+<li><code>scheme</code> (field <code>3</code>) MUST be the output's 1-byte <code>scheme</code> value (<code>1</code> for
+Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> in format 0).</li>
+<li><code>commitment</code> (field <code>4</code>) MUST be the raw commitment bytes from the
+output, as defined in ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-8" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>.</li>
+<li><code>index</code> (field <code>5</code>) MUST be the shared outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mtext>.</mtext></mrow></math> The server
+MUST compute <code>index</code> using the full transaction's legacy output count <math><mi>n</mi></math>
+even when <code>CompactTx.vout</code> is omitted by pool filtering. For example, if
+a transaction has two legacy transparent outputs, its first PQ output has
+<code>index = 2</code>, including in a response where <code>vout</code> is filtered out. A
+later spend of that output has <code>prevoutTxid</code> set to the creating
+transaction's txid and <code>prevoutIndex = 2</code>.</li>
+</ul>
+<h3 id="compacttx-and-compacttxin"><a class="hanchor" href="#compacttx-and-compacttxin" aria-hidden="true" tabindex="-1">#</a><code>CompactTx</code> and <code>CompactTxIn</code></h3>
+<p><code>CompactTx</code> in <code>compact_formats.proto</code> adds fields <code>10</code> and <code>11</code>:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactTx</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">    // Existing fields 1..9 unchanged.</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactTxIn</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pqVin </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 10</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactPqTxOut</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pqVout </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 11</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<ul>
+<li><code>pqVin</code> (field <code>10</code>) MUST contain one <code>CompactTxIn</code> per PQ input of the
+v7 transparent bundle, in list order. Each entry's <code>prevoutTxid</code> MUST be
+in protocol byte order (not byte-reversed or hex-encoded), and its
+<code>prevoutIndex</code> MUST be the shared outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi></mrow></math> of the spent PQ
+output in the referenced transaction.</li>
+<li><code>pqVout</code> (field <code>11</code>) MUST contain one <code>CompactPqTxOut</code> per PQ output of
+the v7 transparent bundle, in list order.</li>
+<li>Legacy transparent inputs and outputs MUST appear only in <code>vin</code> (field
+<code>7</code>) and <code>vout</code> (field <code>8</code>). PQ inputs and outputs MUST appear only in
+<code>pqVin</code> and <code>pqVout</code>.</li>
+<li>A coinbase transaction has no PQ inputs (<code>pqVin</code> MUST be empty), and MAY
+have PQ outputs in <code>pqVout</code> (ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-9" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>).</li>
+</ul>
+<h3 id="explicit-v7-fees-in-compacttxfee"><a class="hanchor" href="#explicit-v7-fees-in-compacttxfee" aria-hidden="true" tabindex="-1">#</a>Explicit v7 Fees in <code>CompactTx.fee</code></h3>
+<p>In a v7 transaction, ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-6" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> and ZIP 2002 <sup><a href="#user-content-fn-zip-2002" id="user-content-fnref-zip-2002-3" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> encode
+the explicit fee in <code>mValuePoolDeltas</code> under bundle type <code>5</code>, variant <code>0</code>.</p>
+<ul>
+<li>For a non-coinbase v7 transaction (including any mempool transaction,
+regardless of its <code>CompactTx.index</code> value):
+<ul>
+<li>If bundle type <code>5</code> is absent from <code>mValuePoolDeltas</code>, <code>CompactTx.fee</code>
+(field <code>3</code>) MUST be <code>0</code>.</li>
+<li>If bundle type <code>5</code> is present and
+<math><mrow><mo form="prefix" stretchy="false">−</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>𝚖𝚅𝚊𝚕𝚞𝚎𝙿𝚘𝚘𝚕𝙳𝚎𝚕𝚝𝚊𝚜</mtext><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>5</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>≤</mo><msup><mn>2</mn><mn>32</mn></msup><mo>−</mo><mn>1</mn><mtext>,</mtext></mrow></math> the server MUST set
+<code>CompactTx.fee</code> to <math><mrow><mo form="prefix" stretchy="false">−</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>𝚖𝚅𝚊𝚕𝚞𝚎𝙿𝚘𝚘𝚕𝙳𝚎𝚕𝚝𝚊𝚜</mtext><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>5</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mtext>.</mtext></mrow></math></li>
+<li>If <math><mrow><mo form="prefix" stretchy="false">−</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>𝚖𝚅𝚊𝚕𝚞𝚎𝙿𝚘𝚘𝚕𝙳𝚎𝚕𝚝𝚊𝚜</mtext><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>5</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>></mo><msup><mn>2</mn><mn>32</mn></msup><mo>−</mo><mn>1</mn><mtext>,</mtext></mrow></math> the server MUST
+leave <code>CompactTx.fee</code> unset (<code>0</code>) and MUST NOT wrap or overflow.</li>
+</ul>
+</li>
+<li>For the coinbase transaction of a mined block, <code>mValuePoolDeltas[5]</code> is
+the sum of fees collected by the block rather than a fee paid by the
+coinbase transaction. The server MUST set <code>CompactTx.fee</code> to <code>0</code>.</li>
+</ul>
+<p>Because proto3 cannot distinguish an explicit zero fee from an unreported
+<code>uint32</code> fee, a client that requires the exact fee of a transaction SHOULD
+fetch and decode the full transaction via <code>GetTransaction</code>.</p>
+<h2 id="pool-selection-and-compact-block-rpcs"><a class="hanchor" href="#pool-selection-and-compact-block-rpcs" aria-hidden="true" tabindex="-1">#</a>Pool Selection and Compact Block RPCs</h2>
+<p><code>PoolType</code> in <code>service.proto</code> adds value <code>5</code>:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">enum</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> PoolType</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">    POOL_TYPE_INVALID </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 0</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">    TRANSPARENT </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">    SAPLING </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">    ORCHARD </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">    IRONWOOD </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">    PQ_TRANSPARENT </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<p>In consensus, PQ coins hold transparent value (ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-10" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>);
+<code>PQ_TRANSPARENT</code> selects the <code>pqVin</code> and <code>pqVout</code> fields rather than a
+separate chain value pool. <code>TRANSPARENT</code> MUST NOT select <code>pqVin</code> or
+<code>pqVout</code>, and <code>PQ_TRANSPARENT</code> MUST NOT select <code>vin</code> or <code>vout</code>.</p>
+<ul>
+<li><code>GetBlock</code> MUST return transaction data for all pools supported by the
+server, including <code>vin</code> and <code>vout</code>, and <code>pqVin</code> and <code>pqVout</code> when
+<code>pqCompactSupport</code> is <code>true</code>.</li>
+<li>For <code>GetBlockRange</code> and <code>GetMempoolTx</code>:
+<ul>
+<li>When <code>poolTypes</code> is empty, the server MUST return only shielded pools
+(<code>SAPLING</code>, <code>ORCHARD</code>, and <code>IRONWOOD</code>), omitting <code>vin</code>, <code>vout</code>,
+<code>pqVin</code>, and <code>pqVout</code>.</li>
+<li>When <code>poolTypes</code> includes <code>PQ_TRANSPARENT</code> and <code>pqCompactSupport</code> is
+<code>true</code>, the server MUST populate <code>pqVin</code> and <code>pqVout</code> and MUST retain
+transactions whose only elements in the requested pools are PQ inputs
+or PQ outputs (including coinbase transactions with <code>pqVout</code> and
+spend-only mempool transactions).</li>
+<li>When <code>pqCompactSupport</code> is <code>false</code>, the server MUST reject any
+<code>GetBlockRange</code> or <code>GetMempoolTx</code> request whose <code>poolTypes</code> includes
+<code>PQ_TRANSPARENT</code> with gRPC status <code>UNIMPLEMENTED</code>, even if no PQ
+transactions occur in the requested range. It MUST NOT succeed with
+silently omitted PQ fields.</li>
+<li>Servers MUST reject <code>POOL_TYPE_INVALID</code> (<code>0</code>) and any unrecognized
+<code>PoolType</code> integer value with gRPC status <code>INVALID_ARGUMENT</code>.</li>
+</ul>
+</li>
+<li><code>GetBlockRangeNullifiers</code> (deprecated) returns only shielded nullifiers.
+Servers MUST strip both <code>TRANSPARENT</code> and <code>PQ_TRANSPARENT</code> from
+<code>poolTypes</code> first (even when <code>pqCompactSupport</code> is <code>false</code>), and then
+apply the usual shielded-pool default if no pool types remain.</li>
+</ul>
+<h2 id="raw-transaction-and-mempool-rpcs"><a class="hanchor" href="#raw-transaction-and-mempool-rpcs" aria-hidden="true" tabindex="-1">#</a>Raw Transaction and Mempool RPCs</h2>
+<ul>
+<li><code>GetTransaction</code> MUST return the complete serialized v7 transaction bytes
+(including ZIP 273 PQ inputs and outputs) when queried for a v7
+transaction.</li>
+<li><code>SendTransaction</code> MUST accept valid serialized v7 transactions (including
+transactions with PQ inputs or PQ outputs) and forward them to the
+backing node.</li>
+<li><code>GetMempoolStream</code> MUST include unmined v7 transactions (including
+PQ-only transactions) with <code>RawTransaction.height = 0</code>.</li>
+<li>Unmined entries returned by <code>GetMempoolTx</code> or <code>GetMempoolStream</code> are
+tentative and MUST NOT be counted toward ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-3" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> settlement.</li>
+</ul>
+<h2 id="pq-lookup-addresses-and-transparent-address-rpcs"><a class="hanchor" href="#pq-lookup-addresses-and-transparent-address-rpcs" aria-hidden="true" tabindex="-1">#</a>PQ Lookup Addresses and Transparent Address RPCs</h2>
+<p>When <code>LightdInfo.pqTransparentSupport</code> is <code>true</code>, the address fields of
+<code>Address</code>, <code>AddressList</code>, <code>TransparentAddressBlockFilter</code>,
+<code>GetAddressUtxosArg</code>, and <code>GetAddressUtxosReply</code> MAY hold PQ lookup
+addresses in addition to legacy t-addresses (<code>t1</code>/<code>t3</code> on Mainnet,
+<code>tm</code>/<code>t2</code> on Testnet). This applies to:</p>
+<ul>
+<li><code>GetTaddressTransactions</code></li>
+<li><code>GetTaddressTxids</code> (deprecated)</li>
+<li><code>GetTaddressBalance</code></li>
+<li><code>GetTaddressBalanceStream</code></li>
+<li><code>GetAddressUtxos</code></li>
+<li><code>GetAddressUtxosStream</code></li>
+</ul>
+<p>All six transparent address RPCs operate on mined transactions only and
+exclude mempool transactions.</p>
+<p>For a PQ lookup address, <code>GetTaddressTransactions</code> and <code>GetTaddressTxids</code>
+MUST return, once each, every mined transaction in the requested block
+range that creates an output to the receiver or spends an output previously
+created to it, even when the creating transaction is outside the requested
+range. A server that cannot return a complete answer for the requested
+range MUST fail rather than return a partial result.</p>
+<p>Multi-address requests (<code>AddressList</code>, <code>GetTaddressBalanceStream</code>, and
+<code>GetAddressUtxosArg</code>) MAY mix legacy t-addresses and PQ lookup addresses in
+one call. Servers MUST return the combined balance or union of UTXOs across
+all supplied addresses.</p>
+<h3 id="parsing-and-validation"><a class="hanchor" href="#parsing-and-validation" aria-hidden="true" tabindex="-1">#</a>Parsing and Validation</h3>
+<p>When parsing a candidate PQ lookup address, a server MUST enforce the
+following rules:</p>
+<ol>
+<li>
+<p>Reject any string longer than 256 ASCII characters. Servers MUST NOT
+trim leading or trailing whitespace.</p>
+</li>
+<li>
+<p>Decode strictly per ZIP 316 Revision 2 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316-2" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>: valid BIP 350
+Bech32m checksum, pure lowercase or pure uppercase only (rejecting mixed
+case), zero trailing 5-to-8-bit padding bits, valid <code>F4Jumble</code> inverse,
+and valid trailing 16-byte HRP padding.</p>
+</li>
+<li>
+<p>Accept only the transparent-including Revision 2 HRP for the active
+network (<code>tu</code> on Mainnet, <code>tutest</code> on Testnet). Addresses with another
+network's HRP, a shielded-only HRP (<code>zu</code>, <code>zutest</code>), or a Revision 0 HRP
+(<code>u</code>, <code>utest</code>) MUST be rejected. (Regtest implementations apply the same
+rule using the <code>zcash_address</code> HRP <code>turegtest</code>.)</p>
+</li>
+<li>
+<p>Require exactly one receiver (non-metadata) item in the decoded item
+list, with typecode <code>0x04</code> (provisional, ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-11" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>) and a
+payload of exactly 33 bytes: <code>scheme</code> (1 byte) followed by <code>commitment</code>
+(32 bytes), identifying format <code>0</code>. A Unified Address with zero
+receivers, more than one receiver (including Orchard plus PQ), or any
+receiver typecode other than <code>0x04</code> MUST be rejected.</p>
+<p>This is a lookup syntax, narrower than the payment-address rules of
+ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-12" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>. A client holding a ZIP 273 address with an Orchard
+or unknown receiver MUST derive the canonical PQ lookup address locally
+before querying. This also keeps the Orchard receiver out of the
+request.</p>
+</li>
+<li>
+<p>Handle ZIP 316 Metadata Items as follows:</p>
+<ul>
+<li>Address Expiry items (<code>0xE0</code> of length 4 bytes, <code>0xE1</code> of length 8
+bytes) MUST be length-checked, accepted even if expired, and ignored
+for lookup matching.</li>
+<li>Ignorable Metadata Items (typecodes <code>0xC0</code> through <code>0xDF</code> inclusive)
+MUST be ignored.</li>
+<li>Any other MUST-understand Metadata Item (typecodes <code>0xE2</code> through
+<code>0xFC</code> inclusive) MUST cause the address to be rejected.</li>
+</ul>
+</li>
+</ol>
+<h3 id="unknown-format-0-schemes"><a class="hanchor" href="#unknown-format-0-schemes" aria-hidden="true" tabindex="-1">#</a>Unknown Format-0 Schemes</h3>
+<p>Under ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-13" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, a Revision 2 receiver with typecode <code>0x04</code> and
+an unrecognized <code>scheme</code> byte is syntactically valid. A server MUST parse
+any syntactically valid 1-byte <code>scheme</code> and match the exact
+<code>(format = 0, scheme, commitment)</code> tuple. If the server's index covers that
+scheme, it MUST return the matching result (which may be empty); if the
+server does not index that scheme, it MUST fail with gRPC status
+<code>UNIMPLEMENTED</code>. Servers MUST NOT return <code>INVALID_ARGUMENT</code> solely because
+a format-0 <code>scheme</code> byte is unrecognized.</p>
+<h3 id="error-precedence"><a class="hanchor" href="#error-precedence" aria-hidden="true" tabindex="-1">#</a>Error Precedence</h3>
+<ul>
+<li>For unary and server-streaming RPCs, a server MUST validate syntax and
+active-network membership of all supplied address strings before checking
+<code>pqTransparentSupport</code>. Any malformed, over-length, multi-receiver, or
+wrong-network address (alone or alongside valid addresses) MUST fail with
+gRPC status <code>INVALID_ARGUMENT</code>.</li>
+<li>For client-streamed <code>GetTaddressBalanceStream</code>, a server MUST validate
+each address as it arrives (failing immediately with <code>INVALID_ARGUMENT</code>
+on any invalid or wrong-network address), and defer any <code>UNIMPLEMENTED</code>
+response for <code>pqTransparentSupport == false</code> until client half-close.</li>
+<li>If all supplied addresses are valid for the active network, at least one
+is a PQ lookup address, and <code>pqTransparentSupport</code> is <code>false</code>, a server
+implementing this specification MUST fail with gRPC status
+<code>UNIMPLEMENTED</code>. (For example, Go <code>lightwalletd</code> v0.6.x returns
+<code>INVALID_ARGUMENT</code> because its parser accepts only legacy t-addresses.)</li>
+</ul>
+<h3 id="canonicalization-and-deduplication"><a class="hanchor" href="#canonicalization-and-deduplication" aria-hidden="true" tabindex="-1">#</a>Canonicalization and Deduplication</h3>
+<p>Because distinct address strings can name the same <code>(format = 0, scheme, commitment)</code> receiver (for instance, uppercase versus lowercase, or with an
+Address Expiry item):</p>
+<ul>
+<li>In <code>GetAddressUtxosReply.address</code>, a server MUST emit the canonical PQ
+lookup address: lowercase, with no Metadata Items, using the active
+network's HRP.</li>
+<li>In multi-address requests (<code>GetTaddressBalance</code>,
+<code>GetTaddressBalanceStream</code>, <code>GetAddressUtxos</code>, <code>GetAddressUtxosStream</code>),
+servers MUST deduplicate equivalent spellings of the same PQ lookup
+address so coins are not double-counted or returned more than once.</li>
+</ul>
+<h3 id="pqoutputdata-and-getaddressutxosreply"><a class="hanchor" href="#pqoutputdata-and-getaddressutxosreply" aria-hidden="true" tabindex="-1">#</a><code>PqOutputData</code> and <code>GetAddressUtxosReply</code></h3>
+<p><code>service.proto</code> adds <code>PqOutputData</code> and field <code>7</code> (<code>pq</code>) on
+<code>GetAddressUtxosReply</code>:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> PqOutputData</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> format </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> scheme </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> commitment </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetAddressUtxosReply</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    string</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> address </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> txid </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    int32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> script </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    int64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> valueZat </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    PqOutputData</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pq </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<p>For a PQ coin in <code>GetAddressUtxosReply</code>:</p>
+<ul>
+<li><code>address</code> (field <code>6</code>) MUST be the canonical PQ lookup address for the
+coin on the active network.</li>
+<li><code>txid</code> (field <code>1</code>) MUST be the transaction identifier in protocol byte
+order.</li>
+<li><code>index</code> (field <code>2</code>) MUST be the shared outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mtext>.</mtext></mrow></math> If
+<math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mo>></mo><msup><mn>2</mn><mn>31</mn></msup><mo>−</mo><mn>1</mn><mtext>,</mtext></mrow></math> the server MUST fail with gRPC status <code>DATA_LOSS</code>
+rather than wrap.</li>
+<li><code>script</code> (field <code>3</code>) MUST be empty.</li>
+<li><code>valueZat</code> (field <code>4</code>) MUST be the output value in zatoshis.</li>
+<li><code>height</code> (field <code>5</code>) MUST be the mined block height of the transaction.</li>
+<li><code>pq</code> (field <code>7</code>) MUST be present, with <code>format</code>, <code>scheme</code>, and
+<code>commitment</code> matching the v7 PQ output.</li>
+</ul>
+<p>For a legacy transparent coin, <code>script</code> MUST carry the <code>scriptPubKey</code> and
+<code>pq</code> MUST be absent.</p>
+<p>Because <code>format</code> is <code>0</code> for ZIP 273 format 0 and proto3 omits zero scalar
+defaults on the wire, clients MUST identify PQ coins by checking message
+presence of <code>GetAddressUtxosReply.pq</code> (with empty <code>script</code>), and MUST NOT
+test <code>pq.format != 0</code>.</p>
+<h2 id="client-synchronization"><a class="hanchor" href="#client-synchronization" aria-hidden="true" tabindex="-1">#</a>Client Synchronization</h2>
+<p>A wallet tracking PQ transparent funds MAY use either discovery path:</p>
+<ul>
+<li>Request <code>PoolType.PQ_TRANSPARENT</code> in <code>GetBlockRange</code> (and optionally
+<code>GetMempoolTx</code>) after confirming <code>LightdInfo.pqCompactSupport == true</code>,
+match <code>CompactPqTxOut.(format, scheme, commitment)</code> against its watched
+receivers (ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-4" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>), and match spends via <code>CompactTx.pqVin</code>
+against tracked <code>(txid, index)</code> outpoints.</li>
+<li>Call <code>GetTaddressTransactions</code> (and optionally <code>GetAddressUtxos</code> or
+<code>GetAddressUtxosStream</code>) with canonical PQ lookup addresses after
+confirming <code>LightdInfo.pqTransparentSupport == true</code>, parsing returned v7
+transactions to record both receipts and spends.</li>
+</ul>
+<p>In either path, a client SHOULD pin one end height and block hash for all
+receiver reads in a pass, stage receipts and spends independently of
+response order, confirm that the block hash at that height has not changed
+before recording coverage, and rewind coverage affected by a later
+reorganization. Under ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-5" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, a receiver window advances on a
+settled receipt even if that output is later spent, so an empty UTXO set
+alone cannot distinguish an unused receiver from a fully spent one.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
+<ul>
+<li><strong>Separate <code>pqCompactSupport</code> and <code>pqTransparentSupport</code> flags.</strong> A
+protocol version identifies a schema, whereas capability bits identify
+what a running server actually serves. Deployed pre-PQ servers (such as
+Go <code>lightwalletd</code> v0.6.x) ignore unknown <code>PoolType</code> values in proto3 and
+return an empty PQ stream with status <code>OK</code>; a default-false
+<code>pqCompactSupport</code> bit prevents a client from trusting such a scan as
+complete. Keeping it separate from <code>pqTransparentSupport</code> allows
+stateless compact-only servers and address-indexed servers to advertise
+their profiles independently.</li>
+<li><strong>Separate <code>pqVin</code> / <code>pqVout</code> and server-computed <code>index</code>.</strong> Keeping PQ
+fields disjoint from <code>vin</code> and <code>vout</code> leaves legacy transparent compact
+scanners unchanged and lets clients scan <code>PQ_TRANSPARENT</code> without
+downloading legacy <code>scriptPubKey</code> outputs. Including <code>index = n + j</code> in
+<code>CompactPqTxOut</code> avoids forcing clients to download <code>vout</code> just to count
+legacy outputs.</li>
+<li><strong>Reusing existing transparent address RPCs.</strong> Extending
+<code>GetTaddressTransactions</code>, <code>GetTaddressBalance</code>, and <code>GetAddressUtxos</code>
+with single-receiver ZIP 316 Revision 2 <code>tu</code> addresses avoids adding
+parallel PQ-only history RPCs and reuses an address encoding that wallet
+libraries already implement. Capping lookup strings at 256 characters
+bounds <code>F4Jumble</code> CPU and memory cost on untrusted gRPC inputs.</li>
+<li><strong><code>PqOutputData</code> as a sub-message on <code>GetAddressUtxosReply</code>.</strong> Placing
+<code>format</code>, <code>scheme</code>, and <code>commitment</code> inside a dedicated message field
+(<code>pq = 7</code>) leaves <code>script</code> unambiguous for legacy P2PKH/P2SH outputs and
+gives proto3 explicit field presence when <code>format == 0</code>.</li>
+</ul>
+<h1 id="test-vectors"><a class="hanchor" href="#test-vectors" aria-hidden="true" tabindex="-1">#</a>Test vectors</h1>
+<p>Interoperability test vectors are planned before this ZIP moves to Proposed
+status, covering:</p>
+<ul>
+<li>A v7 transaction with mixed legacy and PQ outputs followed by a spend of
+the PQ output, checked with <code>vout</code> filtered out (<code>poolTypes = [PQ_TRANSPARENT]</code>).</li>
+<li>A spend-only v7 mempool entry spending a PQ coin.</li>
+<li>A v7 coinbase transaction with a PQ output (<code>CompactTx.fee = 0</code>,
+<code>pqVin</code> empty).</li>
+<li>PQ lookup address alias deduplication (uppercase, lowercase, and with
+Address Expiry metadata).</li>
+<li>Error precedence (<code>INVALID_ARGUMENT</code> over <code>UNIMPLEMENTED</code>) with valid PQ
+and malformed addresses in both orders, including client-streamed
+<code>GetTaddressBalanceStream</code>.</li>
+</ul>
+<h1 id="open-questions"><a class="hanchor" href="#open-questions" aria-hidden="true" tabindex="-1">#</a>Open questions</h1>
+<ul>
+<li>Assign a new 300-series ZIP number linked from the ZIP 307 cleanup pull
+request (<code>zcash/zips#1202</code> <sup><a href="#user-content-fn-zips-pr-1202" id="user-content-fnref-zips-pr-1202" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>), rather than folding these
+extensions into ZIP 307 directly.</li>
+<li>Wire <code>LightdInfo.pqCompactSupport</code> (field <code>20</code>, added in
+<code>zcash/lightwallet-protocol#39</code> <sup><a href="#user-content-fn-lwp-pr-39" id="user-content-fnref-lwp-pr-39" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> and <code>v0.7.0-pq.1</code>) into
+server implementations.</li>
+<li>Coordinate mixed legacy and PQ pagination in <code>GetAddressUtxos</code> and
+<code>GetAddressUtxosStream</code> with draft <code>zcash/lightwallet-protocol#36</code>
+<sup><a href="#user-content-fn-lwp-pr-36" id="user-content-fnref-lwp-pr-36" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> (applying complete-height pagination once to the
+deduplicated union across all supplied addresses in both unary and
+streaming forms).</li>
+</ul>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
+<ul>
+<li>Protobuf schema: <code>zcash/lightwallet-protocol#39</code> <sup><a href="#user-content-fn-lwp-pr-39" id="user-content-fnref-lwp-pr-39-2" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> (<code>a6adce6</code>),
+tagged in the <code>zcashlabs</code> fork as
+<a href="https://github.com/zcashlabs/lightwallet-protocol/releases/tag/v0.7.0-pq.1">https://github.com/zcashlabs/lightwallet-protocol/releases/tag/v0.7.0-pq.1</a>
+(<code>8be776d</code>)</li>
+<li><code>lightwalletd</code>: <a href="https://github.com/zcashlabs/lightwalletd">https://github.com/zcashlabs/lightwalletd</a> (<code>71e29867</code>,
+compact PQ and address-indexed PQ profiles)</li>
+<li><code>ztreamer</code>: <a href="https://github.com/zcashlabs/ztreamer">https://github.com/zcashlabs/ztreamer</a> (<code>4f541e86</code>,
+address-indexed PQ profile)</li>
+<li><code>zinder</code>: <a href="https://github.com/ZcashFoundation/zinder">https://github.com/ZcashFoundation/zinder</a> (<code>d663d116</code>,
+address-indexed PQ profile)</li>
+<li>Wallet library integration:
+<a href="https://github.com/zakura-core/wallet-libraries/pull/471">https://github.com/zakura-core/wallet-libraries/pull/471</a> (<code>8e368274</code>,
+client address-indexed PQ discovery)</li>
+</ul>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-networks">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#networks">Zcash Protocol Specification. Section 3.12: Mainnet and Testnet</a> <a href="#user-content-fnref-protocol-networks" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0307">
+<p><a href="/zip/307/">ZIP 307: Light Client Protocol for Payment Detection</a> <a href="#user-content-fnref-zip-0307" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0307-2" data-footnote-backref="" aria-label="Back to reference 3-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0307-3" data-footnote-backref="" aria-label="Back to reference 3-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0307-4" data-footnote-backref="" aria-label="Back to reference 3-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 4-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 4-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0248-4" data-footnote-backref="" aria-label="Back to reference 4-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0248-5" data-footnote-backref="" aria-label="Back to reference 4-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0248-6" data-footnote-backref="" aria-label="Back to reference 4-6" class="data-footnote-backref">↩<sup>6</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0273">
+<p><a href="https://github.com/zcash/zips/pull/1518">ZIP 273: Post-Quantum Transparent Protocol (Draft PR #1518)</a> <a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0273-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0273-3" data-footnote-backref="" aria-label="Back to reference 5-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0273-4" data-footnote-backref="" aria-label="Back to reference 5-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0273-5" data-footnote-backref="" aria-label="Back to reference 5-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0273-6" data-footnote-backref="" aria-label="Back to reference 5-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0273-7" data-footnote-backref="" aria-label="Back to reference 5-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-zip-0273-8" data-footnote-backref="" aria-label="Back to reference 5-8" class="data-footnote-backref">↩<sup>8</sup></a> <a href="#user-content-fnref-zip-0273-9" data-footnote-backref="" aria-label="Back to reference 5-9" class="data-footnote-backref">↩<sup>9</sup></a> <a href="#user-content-fnref-zip-0273-10" data-footnote-backref="" aria-label="Back to reference 5-10" class="data-footnote-backref">↩<sup>10</sup></a> <a href="#user-content-fnref-zip-0273-11" data-footnote-backref="" aria-label="Back to reference 5-11" class="data-footnote-backref">↩<sup>11</sup></a> <a href="#user-content-fnref-zip-0273-12" data-footnote-backref="" aria-label="Back to reference 5-12" class="data-footnote-backref">↩<sup>12</sup></a> <a href="#user-content-fnref-zip-0273-13" data-footnote-backref="" aria-label="Back to reference 5-13" class="data-footnote-backref">↩<sup>13</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0316">
+<p><a href="/zip/316/">ZIP 316: Unified Addresses and Unified Viewing Keys</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0316-2" data-footnote-backref="" aria-label="Back to reference 6-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-lightwallet-protocol">
+<p><a href="https://github.com/zcash/lightwallet-protocol">Zcash Light Client Protocol (lightwallet-protocol)</a> <a href="#user-content-fnref-lightwallet-protocol" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-lightwallet-protocol-2" data-footnote-backref="" aria-label="Back to reference 7-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-lightwallet-protocol-3" data-footnote-backref="" aria-label="Back to reference 7-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-lightwallet-protocol-4" data-footnote-backref="" aria-label="Back to reference 7-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-zip-2002">
+<p><a href="/zip/2002/">ZIP 2002: Explicit Fees</a> <a href="#user-content-fnref-zip-2002" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-2002-2" data-footnote-backref="" aria-label="Back to reference 8-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-2002-3" data-footnote-backref="" aria-label="Back to reference 8-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0280">
+<p><a href="/zip/280/">ZIP 280: Deployment of the NU8 Network Upgrade</a> <a href="#user-content-fnref-zip-0280" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0333">
+<p><a href="https://github.com/zcash/zips/pull/1521">ZIP 333: Post-Quantum Transparent Key and Address Derivation (Draft PR #1521)</a> <a href="#user-content-fnref-zip-0333" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0333-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0333-3" data-footnote-backref="" aria-label="Back to reference 10-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0333-4" data-footnote-backref="" aria-label="Back to reference 10-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0333-5" data-footnote-backref="" aria-label="Back to reference 10-5" class="data-footnote-backref">↩<sup>5</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0274">
+<p><a href="https://github.com/zcash/zips/pull/1520">ZIP 274: Bonsai: A Post-Quantum Transparent Signature Scheme (Draft PR #1520)</a> <a href="#user-content-fnref-zip-0274" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0274-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zips-pr-1202">
+<p><a href="https://github.com/zcash/zips/pull/1202">zcash/zips PR #1202: Update out-of-date light client protocol definition (ZIP 307)</a> <a href="#user-content-fnref-zips-pr-1202" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-lwp-pr-39">
+<p><a href="https://github.com/zcash/lightwallet-protocol/pull/39">lightwallet-protocol PR #39: Add post-quantum transparent compact fields, capability bit, and PQ addresses</a> <a href="#user-content-fnref-lwp-pr-39" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-lwp-pr-39-2" data-footnote-backref="" aria-label="Back to reference 13-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-lwp-pr-36">
+<p><a href="https://github.com/zcash/lightwallet-protocol/pull/36">lightwallet-protocol PR #36: Document GetAddressUtxos paging: end pages on a complete height</a> <a href="#user-content-fnref-lwp-pr-36" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
