@@ -1,0 +1,505 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminología</h1>
+<p>Las palabras clave "DEBE (MUST)", "REQUERIDO (REQUIRED)", "NO DEBE (MUST NOT)", "DEBERÍA (SHOULD)" y "PUEDE (MAY)" en este documento deben interpretarse como se describe en BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> cuando, y solo cuando, aparecen en mayúsculas.</p>
+<p>Los términos "Mainnet" y "Testnet" en este documento deben interpretarse como se definen en la especificación del protocolo de Zcash <sup><a href="#user-content-fn-protocol-networks" id="user-content-fnref-protocol-networks" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>.</p>
+<p>Los siguientes términos se aplican a la Revisión 1:</p>
+<ul>
+<li><strong>Bonsai</strong>: el esquema de firmas post-cuánticas especificado en el ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</li>
+<li><strong>Salida PQ</strong>, <strong>moneda PQ</strong>, <strong>cuerpo</strong>, <strong>compromiso</strong> y <strong>verificación</strong>: tal como se definen en el ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>.</li>
+<li><strong>Modo</strong> y <strong>presupuesto de firmas</strong>: tal como se definen en el ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-2" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</li>
+<li><strong>Cosignatario</strong>: un participante de una billetera de umbral que posee una semilla de billetera.</li>
+<li><strong>Cuerpo de umbral</strong>: el cuerpo que [Threshold body] define para un umbral <math><mi>k</mi></math> y <math><mi>n</mi></math> claves públicas Bonsai.</li>
+<li><strong>Lote de claves</strong>: una lista de claves públicas Bonsai que un cosignatario exporta para índices de claves consecutivos, tal como se define en [Key batches].</li>
+<li><strong>Política de billetera PQ</strong>: un umbral <math><mi>k</mi></math> y una lista ordenada de <math><mi>n</mi></math> lotes de claves, uno por cada cosignatario, tal como se define en [PQ wallet policy].</li>
+<li><strong>Emitido</strong>: tal como se define en el ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>: un índice se emite una vez que una billetera ha mostrado su dirección a cualquier persona o parte, o ha visto una transacción que la paga.</li>
+</ul>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Resumen</h1>
+<p>Este ZIP define cómo deberían implementar las billeteras las direcciones multifirma transparentes en el ecosistema de Zcash. Especifica cómo derivar el material de claves necesario de forma determinista y cómo crear transacciones que gasten fondos transparentes controlados por multifirma.</p>
+<p>Cualquier cambio futuro, o nuevos protocolos o scripts transparentes, se hará como Revisiones de este ZIP.</p>
+<p>La Revisión 1 añade billeteras de umbral post-cuánticas, construidas sobre el protocolo transparente post-cuántico del ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-2" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, el esquema de firmas Bonsai del ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-3" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> y la derivación de claves del ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>. Los fondos residen en salidas PQ cuyo cuerpo requiere <math><mi>k</mi></math> firmas Bonsai de <math><mi>n</mi></math> claves, una clave de cada cosignatario. Bonsai no tiene derivación de claves públicas, por lo que los cosignatarios no pueden compartir claves públicas extendidas. En su lugar, cada cosignatario exporta un lote de claves públicas para índices consecutivos, y cada dirección usa la clave de cada cosignatario en el mismo índice. Ninguna clave se usa en más de una dirección. Un gasto revela el cuerpo y, con él, <math><mi>k</mi><mtext>,</mtext></math> <math><mi>n</mi></math> y cada clave, tal como un gasto P2SH revela su script de canje.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivación</h1>
+<p>Existen diversos casos de uso importantes en los que los fondos son controlados por un quórum de firmantes. En Bitcoin, estos casos de uso se atendían mediante "P2SH multisig", o más específicamente un script Pay-to-Multi-Signature (P2MS) especificado por una dirección P2SH.</p>
+<p>Un script P2SM se puede construir a partir de cualquier conjunto de claves públicas secp256k1, y cualquiera puede usar cualquier mecanismo para obtener o almacenar las claves de firmado correspondientes mediante acuerdo privado. Sin embargo, para garantizar que los fondos sean fácilmente recuperables a partir de copias de seguridad, surgieron varios BIP distintos para scripts P2MS que usan la derivación jerárquica de BIP 32 <sup><a href="#user-content-fn-bip-0032" id="user-content-fnref-bip-0032" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>. Cada uno de ellos presenta algún problema al intentar aplicarlo tal cual está escrito a Zcash:</p>
+<ul>
+<li>
+<p>El BIP 45 <sup><a href="#user-content-fn-bip-0045" id="user-content-fnref-bip-0045" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> usa <code>m / purpose' / cosigner_index / change / address_index</code>.</p>
+<ul>
+<li>El problema es que, a diferencia del BIP 44, este BIP no incluye <code>coin_type' / account'</code> en su ruta de derivación. Si se aplicara de manera ingenua a Zcash, resultaría en reutilización de claves entre Bitcoin y Zcash, lo que crea el potencial de ataques entre protocolos que serían complejos de descartar.</li>
+<li>Este es el BIP que usan esencialmente todas las billeteras de hardware para P2SH multisig en Bitcoin.</li>
+</ul>
+</li>
+<li>
+<p>El BIP 48 <sup><a href="#user-content-fn-bip-0048" id="user-content-fnref-bip-0048" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> usa <code>m / purpose' / coin_type' / account' / script_type' / change / address_index</code></p>
+<ul>
+<li>El problema es que <code>script_type</code> está especificado únicamente para Native Segwit (P2WSH) y Nested Segwit (P2SH-P2WSH) de Bitcoin. Se han considerado en varios momentos varias constantes <code>script_type</code> propuestas y contradictorias para P2SH, y fueron rechazadas debido a que P2SH se considera "heredado" en el contexto de Bitcoin.</li>
+<li>Este es el BIP que usan esencialmente todas las billeteras de hardware para P2WSH y P2SH-P2WSH en cualquier cadena compatible con Bitcoin.</li>
+</ul>
+</li>
+<li>
+<p>El BIP 87 <sup><a href="#user-content-fn-bip-0087" id="user-content-fnref-bip-0087" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> usa <code>m / purpose' / coin_type' / account' / change / address_index</code></p>
+<ul>
+<li>El problema es que este BIP no considera que la reutilización de claves entre distintos scripts (que en cierto grado son protocolos de pago distintos) sea un problema, mientras que nosotros sí.</li>
+<li>Este BIP no lo usan en esencia las billeteras de hardware (que en su lugar implementan los BIP 45 y 48).</li>
+</ul>
+</li>
+</ul>
+<p>Aunque existe un uso verificable de P2SH multisig en la cadena de Zcash, no ha habido un enfoque estándar para despliegues públicos (probablemente por los problemas anteriores), y por lo tanto no hay soporte para ello en las billeteras de hardware compatibles con Zcash. Este ZIP llena ese vacío.</p>
+<p>La Revisión 0 protege los fondos multifirma con claves ECDSA. Una computadora cuántica suficientemente capaz podría derivar una clave privada ECDSA a partir de una clave pública que un gasto o un script reutilizado haya revelado, y así podría falsificar cada firma que el umbral requiere. El ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-3" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> define salidas transparentes que solo firmas Bonsai pueden gastar, y da un ejemplo de un cuerpo de umbral, pero deja las billeteras de umbral para una especificación separada. El ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-3" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> deriva claves solo para billeteras de clave única. Las organizaciones que mantienen fondos bajo la Revisión 0, como las Key-Holder Organizations (Organizaciones Titulares de Claves) del ZIP 1016 <sup><a href="#user-content-fn-zip-1016" id="user-content-fnref-zip-1016" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, necesitan una forma común de construir una dirección de umbral post-cuántica, acordarla y gastar desde ella con PCZTs <sup><a href="#user-content-fn-zip-pczt" id="user-content-fnref-zip-pczt" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>. La Revisión 1 especifica eso.</p>
+<h1 id="privacy-implications">Implicaciones de privacidad de <a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a></h1>
+<p>Esto no tiene ninguna implicación de privacidad más allá de lo que los usuarios ya aceptan al usar el protocolo transparente y, en particular, el BIP 44 para la derivación de direcciones transparentes.</p>
+<p>La Revisión 1 tiene las siguientes implicaciones de privacidad además de las del ZIP 273</p>
+<ul>
+<li>Un gasto revela el cuerpo de umbral: el umbral <math><mi>k</mi><mtext>,</mtext></math>, el número de claves <math><mi>n</mi><mtext>,</mtext></math> y cada clave. Los pagos a una dirección quedan vinculados por su compromiso, como en cualquier salida PQ.</li>
+<li>Cada dirección de una política se revela solo cuando se gasta desde ella. Sus claves no aparecen en ninguna otra dirección, por lo que los cuerpos de dos direcciones no las vinculan.</li>
+<li>Bajo la restricción de [Change for threshold wallets], el cambio regresa a una dirección desde la que la transacción gasta. Cada parte puede vincular ese cambio a la dirección.</li>
+<li>Un lote de claves revela la huella de semilla, la cuenta y el modo de su cosignatario a los demás cosignatarios, y les permite vincular cada dirección de la política. No revela nada a otras partes, salvo que un cosignatario lo comparta.</li>
+<li>Las firmas Bonsai pueden revelar, tras algunas firmas de una misma clave, cuál de los dos perfiles de firmante usa la clave <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-4" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>.</li>
+</ul>
+<h1 id="requirements">Requisitos de <a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a></h1>
+<p>Los proveedores de billeteras de hardware deberían necesitar solo cambios limitados en relación con la forma en que soportan P2SH multisig de Bitcoin. Por lo tanto, esta especificación debería apegarse estrechamente a las especificaciones usadas en el ecosistema de Bitcoin para el soporte de P2SH.</p>
+<p>La Revisión 1 tiene los siguientes requisitos adicionales:</p>
+<ul>
+<li>Los fondos en una dirección de umbral post-cuántica solo se pueden gastar con <math><mi>k</mi></math> firmas Bonsai válidas de claves distintas de la dirección. Ninguna firma ECDSA contribuye.</li>
+<li>Cada cosignatario calcula la misma secuencia de direcciones a partir de la misma política, sin coordinación adicional.</li>
+<li>Ninguna clave Bonsai se usa en más de una dirección, dentro de una política o entre políticas.</li>
+<li>Un cosignatario entrega una dirección solo si esa dirección requiere una verificación de firma contra una de sus propias claves.</li>
+<li>Un cosignatario que conserve su semilla y una copia de la política puede recalcular cada dirección de la política y derivar su propia clave para cada una de ellas.</li>
+<li>El flujo de construcción de transacciones de la Revisión 0 se mantiene, con PCZT que contienen una firma por cada clave de firma de una entrada.</li>
+</ul>
+<h1 id="specification">Especificación de <a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a></h1>
+<h2 id="revisions"><a class="hanchor" href="#revisions" aria-hidden="true" tabindex="-1">#</a>Revisiones</h2>
+<ul>
+<li>Revisión 0: multisig P2SH con claves ECDSA, según lo especificado en [Output descriptor and script], [Hierarchical Derivation] y [Transaction construction].</li>
+<li>Revisión 1: billeteras de umbral post-cuánticas, según lo especificado en [Post-quantum threshold wallets]. La Revisión 1 se añade a la Revisión 0 y no cambia nada en ella.</li>
+</ul>
+<p>Este ZIP se aplica tanto a Mainnet como a Testnet, usando las mismas constantes <math><mrow><mi>c</mi><mi>o</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> definidas en <sup><a href="#user-content-fn-slip-0044" id="user-content-fnref-slip-0044" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> donde corresponda. Nótese que, en consonancia con ese documento, todas las testnets de criptomonedas comparten el índice <math><mrow><mi>c</mi><mi>o</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> 1.</p>
+<h2 id="output-descriptor-and-script">Descriptor de salida y script de <a class="hanchor" href="#output-descriptor-and-script" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Las billeteras de Zcash DEBERÍAN (SHOULD) usar la expresión de script <code>sortedmulti()</code> del BIP 383 <sup><a href="#user-content-fn-bip-0383" id="user-content-fnref-bip-0383" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> para producir scripts P2MS de Zcash, que luego estarían contenidos en la expresión de script <code>sh()</code> del BIP 381 <sup><a href="#user-content-fn-bip-0381" id="user-content-fnref-bip-0381" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> para producir direcciones P2SH de Zcash.</p>
+<p>La siguiente plantilla de descriptor de billetera del BIP 388 <sup><a href="#user-content-fn-bip-0388" id="user-content-fnref-bip-0388" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup> produce una billetera multisig P2SH de 2-de-3 compatible con este ZIP:</p>
+<pre><code>sh(sortedmulti(2,@0/**,@1/**,@2/**))
+</code></pre>
+<h2 id="hierarchical-derivation">Derivación jerárquica de <a class="hanchor" href="#hierarchical-derivation" aria-hidden="true" tabindex="-1">#</a></h2>
+<p>Dado un conjunto de participantes que cada uno tiene algún material de semilla (p. ej. frases mnemónicas del BIP 39 <sup><a href="#user-content-fn-bip-0039" id="user-content-fnref-bip-0039" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup>) y un descriptor de salida del BIP 380 <sup><a href="#user-content-fn-bip-0380" id="user-content-fnref-bip-0380" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup> que codifica la política multisig deseada, las billeteras deben producir sus contribuciones individuales al vector de información de claves del BIP 388 <sup><a href="#user-content-fn-bip-0388-key-information-vector" id="user-content-fnref-bip-0388-key-information-vector" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>. Esta especificación adopta el BIP 48 <sup><a href="#user-content-fn-bip-0048" id="user-content-fnref-bip-0048-2" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> para este propósito, con la siguiente modificación:</p>
+<ul>
+<li>
+<p>Los valores <math><mrow><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> para Native Segwit y Nested Segwit NO DEBEN (MUST NOT) usarse en un contexto de Zcash.</p>
+</li>
+<li>
+<p>Se definen los siguientes espacios de claves <math><mrow><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> específicos de Zcash:</p>
+<ul>
+<li>Un componente de ruta de <math><msup><mn>133000</mn><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup></math> representa "P2SH de Zcash".</li>
+</ul>
+</li>
+</ul>
+<h2 id="transaction-construction"><a class="hanchor" href="#transaction-construction" aria-hidden="true" tabindex="-1">#</a>Construcción de transacciones</h2>
+<p>El flujo de trabajo de construcción de transacciones para una billetera multisig P2SH es el siguiente:</p>
+<ul>
+<li>
+<p>Uno de los participantes usa su billetera local para construir un PCZT <sup><a href="#user-content-fn-zip-pczt" id="user-content-fnref-zip-pczt-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> que gasta UTXO transparentes controlados por la billetera multisig, con las salidas deseadas y una salida de cambio a una dirección P2SH derivada en la ruta <code>m/48'/coin_type'/account'/133000'/1/*</code>.</p>
+</li>
+<li>
+<p>El PCZT se transmite a los demás participantes de la billetera por un canal fuera de banda (mediante un canal privado y autenticado, como un mensajero grupal con cifrado de extremo a extremo).</p>
+</li>
+<li>
+<p>La billetera de cada participante DEBE (MUST) verificar que las salidas de cambio del PCZT sean a una dirección que la billetera multisig controla.</p>
+</li>
+<li>
+<p>Cada participante verifica que el PCZT realice la acción de gasto que espera.</p>
+</li>
+<li>
+<p>Cada participante modifica su copia del PCZT para incluir sus firmas usando su billetera.</p>
+</li>
+<li>
+<p>Cada participante transmite su PCZT firmado a uno (o más) de los demás participantes de la billetera (probablemente por el mismo canal en el que se recibió el PCZT sin firmar).</p>
+</li>
+<li>
+<p>Un participante toma un umbral de PCZTs firmados, los combina y extrae la transacción final para difundirla a la red.</p>
+</li>
+</ul>
+<p>Las billeteras DEBERÍAN (SHOULD) asegurarse de estar completamente sincronizadas antes de proponer una transacción que genere cambio transparente, para minimizar la probabilidad de reutilizar una dirección de cambio P2SH.</p>
+<h2 id="post-quantum-threshold-wallets"><a class="hanchor" href="#post-quantum-threshold-wallets" aria-hidden="true" tabindex="-1">#</a>Billeteras de umbral post-cuánticas</h2>
+<p>Esta sección y sus subsecciones especifican la Revisión 1. Una billetera puede usar la Revisión 1 en una red una vez que el ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-4" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> esté activo allí.</p>
+<p>La Revisión 1 usa las siguientes constantes:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Nombre</th><th>Valor</th></tr></thead><tbody><tr><td><math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math></td><td>133273. Provisional.</td></tr><tr><td><math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow></math></td><td>El <math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow></math> del ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-4" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, los 25 bytes ASCII <code>Zcash PQ transparent keys</code>. Provisional.</td></tr><tr><td><math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi></mrow></math></td><td>20</td></tr></tbody></table>
+<p>Mientras <math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math> o <math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow></math> sea provisional, un firmante NO DEBE (MUST NOT) derivar una clave de Mainnet bajo la Revisión 1, y una billetera NO DEBE (MUST NOT) entregar una dirección de Mainnet bajo la Revisión 1.</p>
+<h3 id="threshold-body"><a class="hanchor" href="#threshold-body" aria-hidden="true" tabindex="-1">#</a>Cuerpo de umbral</h3>
+<p>Un cuerpo de umbral tiene un umbral <math><mi>k</mi></math> y <math><mi>n</mi></math> claves públicas Bonsai, donde <math><mrow><mn>2</mn><mo>≤</mo><mi>n</mi><mo>≤</mo><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi></mrow></mrow></math> y <math><mrow><mn>1</mn><mo>≤</mo><mi>k</mi><mo>≤</mo><mi>n</mi><mtext>.</mtext></mrow></math>. Cada clave tiene 40 bytes <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-5" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>. Las claves DEBEN (MUST) ser distintas por pares.</p>
+<p>Sea <math><mrow><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mn>1</mn></msub><mo separator="true">,</mo><mi>…</mi><mo separator="true">,</mo><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>n</mi></msub></mrow></math> las claves ordenadas en orden ascendente según sus codificaciones de 40 bytes, comparadas como cadenas de bytes sin signo. El cuerpo de umbral es la plantilla <code>sortedmulti_a</code> del BIP 387 <sup><a href="#user-content-fn-bip-0387" id="user-content-fnref-bip-0387" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup> con los opcodes de verificación PQ del ZIP 273 en lugar de <code>OP_CHECKSIG</code> y <code>OP_CHECKSIGADD</code>:</p>
+<pre><code>&#x3C;pk_1> OP_CHECKPQSIG &#x3C;pk_2> OP_CHECKPQSIGADD ... &#x3C;pk_n> OP_CHECKPQSIGADD &#x3C;k> OP_NUMEQUAL
+</code></pre>
+<p>Sus bytes son</p>
+<p><math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟸𝟾</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mn>1</mn></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mi>𝚋</mi><mi>𝚊</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟸𝟾</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mn>2</mn></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mi>𝚋</mi><mi>𝚌</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>⋯</mi><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟸𝟾</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>n</mi></msub><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mi>𝚋</mi><mi>𝚌</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗉</mi><mi>𝗎</mi><mi>𝗌</mi><mi>𝗁</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>k</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟿</mn><mi>𝚌</mi></mrow></mrow></math></p>
+<p>donde <math><mrow><mrow><mi>𝗉</mi><mi>𝗎</mi><mi>𝗌</mi><mi>𝗁</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>k</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> es el byte único <math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟻𝟶</mn></mrow><mo>+</mo><mi>k</mi></mrow></math> (de <code>OP_1</code> a <code>OP_16</code>) para <math><mrow><mi>k</mi><mo>≤</mo><mn>16</mn><mtext>,</mtext></mrow></math> y los dos bytes <math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟶𝟷</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mi>k</mi></mrow></math> para <math><mrow><mn>17</mn><mo>≤</mo><mi>k</mi><mo>≤</mo><mn>20</mn><mtext>.</mtext></mrow></math>. Un cuerpo de umbral tiene <math><mrow><mn>42</mn><mi>n</mi><mo>+</mo><mn>2</mn></mrow></math> bytes de longitud para <math><mrow><mi>k</mi><mo>≤</mo><mn>16</mn><mtext>,</mtext></mrow></math> y <math><mrow><mn>42</mn><mi>n</mi><mo>+</mo><mn>3</mn></mrow></math> bytes en caso contrario.</p>
+<p>Un umbral con una clave usa en cambio el cuerpo de clave única del ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-5" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, y no es un cuerpo de umbral.</p>
+<p>Una salida PQ paga un cuerpo de umbral con formato 0 y esquema 1 (Bonsai), y su compromiso es <math><mrow><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑𝙸𝙿𝟸𝟽𝟹𝚂𝚌𝚛𝚒𝚙𝚝"</mtext><mo separator="true">,</mo><mrow><mi>𝖻</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-6" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Su dirección es una dirección unificada con el prefijo de Revisión 2 <code>tu</code> <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup> que contiene un receptor PQ (typecode <code>0x04</code>): el byte de esquema <code>0x01</code> seguido del compromiso de 32 bytes <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-7" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Una billetera NO DEBE (MUST NOT) incluir ningún otro receptor en tal dirección.</p>
+<p>Un cuerpo de umbral no contiene ningún opcode de verificación de firma heredado, ningún opcode de hash de 160 bits y ningún opcode de copia, y necesita a lo sumo <math><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi></mrow></math> verificaciones, por lo que cumple las condiciones de «Cuerpo de clave única» del ZIP 273 para un cuerpo al que una billetera puede comprometerse.</p>
+<h3 id="spending-a-threshold-body"><a class="hanchor" href="#spending-a-threshold-body" aria-hidden="true" tabindex="-1">#</a>Gasto de un cuerpo de umbral</h3>
+<p>Un script de entrada que gasta un cuerpo de umbral empuja <math><mi>n</mi></math> argumentos y luego el cuerpo, como se especifica en «Script de entrada» del ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-8" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Los argumentos corresponden a las claves en orden inverso: el primer argumento empujado es para <math><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mi>n</mi></msub><mtext>,</mtext></math> y el último argumento empujado, que está en la cima de la pila cuando el cuerpo comienza, es para <math><msub><mrow><mi>𝗉</mi><mi>𝗄</mi></mrow><mn>1</mn></msub><mtext>.</mtext></math>. Cada argumento es:</p>
+<ul>
+<li>una firma Bonsai de su clave, de 7,812 bytes, empujada con <code>OP_PUSHDATA2</code> (<code>4d 84 1e</code>, luego la firma); o</li>
+<li>un elemento vacío, empujado con <code>OP_0</code> (<code>00</code>).</li>
+</ul>
+<p>Exactamente <math><mi>k</mi></math> argumentos DEBEN (MUST) ser firmas. Con menos, la suma que <code>OP_NUMEQUAL</code> compara está por debajo de <math><mi>k</mi><mtext>.</mtext></math>. Con más, la suma está por encima de <math><mi>k</mi><mtext>.</mtext></math>. En ambos casos el cuerpo deja false en la pila y el gasto es inválido. Una firma que no se verifica hace inválido el gasto conforme a «Verificaciones de firmas» del ZIP 273, por lo que una billetera NO DEBE (MUST NOT) incluir una.</p>
+<p>El cuerpo se empuja con <code>OP_PUSHDATA1</code> si tiene a lo sumo 255 bytes de longitud, y con <code>OP_PUSHDATA2</code> en caso contrario. El script de entrada es entonces</p>
+<p><math><mrow><mi>L</mi><mo>=</mo><mn>7,815</mn><mi>k</mi><mo>+</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>n</mi><mo>−</mo><mi>k</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>+</mo><mi>p</mi><mo>+</mo><mi>|</mi><mrow><mi>𝖻</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝗒</mi></mrow><mi>|</mi></mrow></math></p>
+<p>bytes de longitud, donde <math><mi>p</mi></math> es 2 para <code>OP_PUSHDATA1</code> y 3 para <code>OP_PUSHDATA2</code>. Dado que <math><mrow><mi>L</mi><mo>≥</mo><mn>7,812</mn><mi>k</mi><mtext>,</mtext></mrow></math>, el presupuesto de verificaciones del ZIP 273 siempre permite las <math><mi>k</mi></math> verificaciones.</p>
+<h3 id="key-derivation-for-threshold-wallets"><a class="hanchor" href="#key-derivation-for-threshold-wallets" aria-hidden="true" tabindex="-1">#</a>Derivación de claves para billeteras de umbral</h3>
+<p>Las claves Bonsai no tienen derivación pública, por lo que no existe una clave pública extendida que un cofirmante pueda compartir. Cada cofirmante deriva una clave para cada índice de dirección a partir de su propia semilla, con todos los niveles reforzados, en un subárbol de Registered Key Derivation de ZIP 32 <sup><a href="#user-content-fn-zip-0032-registered" id="user-content-fnref-zip-0032-registered" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup> propio:</p>
+<ul>
+<li><math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mtext>,</mtext></mrow></math> como se indica en [Post-quantum threshold wallets]</li>
+<li><math><mrow><mrow><mi>𝖹</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝖭</mi><mi>𝗎</mi><mi>𝗆</mi><mi>𝖻</mi><mi>𝖾</mi><mi>𝗋</mi></mrow><mo>=</mo><mn>48</mn></mrow></math></li>
+</ul>
+<p>Para una semilla de billetera <math><mi>𝑠𝑒𝑒𝑑</mi><mtext>,</mtext></math>, una cuenta, un índice y un modo, sea <math><mi>𝑡𝑎𝑔</mi></math> los 2 bytes <math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>𝑠𝑐ℎ𝑒𝑚𝑒</mi><mo separator="true">,</mo><mi>𝑚𝑜𝑑𝑒</mi><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math> con <math><mrow><mi>𝑠𝑐ℎ𝑒𝑚𝑒</mi><mo>=</mo><mn>1</mn></mrow></math> (Bonsai), y <math><mi>𝑚𝑜𝑑𝑒</mi></math> 0 para regular y 1 para alto volumen, como en el ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-5" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>. Un firmante deriva el criptovalor de 64 bytes <sup><a href="#user-content-fn-zip-0032-cryptovalue" id="user-content-fnref-zip-0032-cryptovalue" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup></p>
+<p><math><mrow><mi>C</mi><mo>=</mo><mrow><mi>𝖽</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗏</mi><mi>𝖾</mi><mi>_</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝗂</mi><mi>𝗅</mi><mi>𝖽</mi><mi>_</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝗈</mi><mi>𝗏</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝗎</mi><mi>𝖾</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖢</mi><mi>𝖪</mi><mi>𝖣</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗀</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖢</mi><mi>𝖪</mi><mi>𝖣</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗀</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖢</mi><mi>𝖪</mi><mi>𝖣</mi><mi>𝗋</mi><mi>𝖾</mi><mi>𝗀</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖱</mi><mi>𝖾</mi><mi>𝗀</mi><mi>𝖪</mi><mi>𝖣</mi></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow><mo separator="true">,</mo><mi>𝑠𝑒𝑒𝑑</mi><mo separator="true">,</mo><mn>48</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mrow><mi>c</mi><mi>o</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow><mo>+</mo><msup><mn>2</mn><mn>31</mn></msup><mo separator="true">,</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mspace width="0.1667em"></mspace><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mi>𝑎𝑐𝑐𝑜𝑢𝑛𝑡</mi><mo>+</mo><msup><mn>2</mn><mn>31</mn></msup><mo separator="true">,</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mspace width="0.1667em"></mspace><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mo>+</mo><msup><mn>2</mn><mn>31</mn></msup><mo separator="true">,</mo><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mspace width="0.1667em"></mspace><mo fence="true" form="postfix" stretchy="false">]</mo></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo separator="true">,</mo><mi>𝑖𝑛𝑑𝑒𝑥</mi><mo>+</mo><msup><mn>2</mn><mn>31</mn></msup><mo separator="true">,</mo><mi>𝑡𝑎𝑔</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math></p>
+<p>o, en notación de ruta:</p>
+<pre><code>m_pq / 48' / coin_type' / account' / script_type' / (index', tag)
+</code></pre>
+<p>donde <math><mrow><mrow><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow><mo>=</mo><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mtext>,</mtext></mrow></math> <math><mrow><mi>c</mi><mi>o</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> es 133 en Mainnet y 1 en Testnet y Regtest <sup><a href="#user-content-fn-slip-0044" id="user-content-fnref-slip-0044-2" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>, y <code>m_pq</code> es la clave que <math><mrow><mi>𝖱</mi><mi>𝖾</mi><mi>𝗀</mi><mi>𝖪</mi><mi>𝖣</mi></mrow></math> calcula a partir de <math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow></math> y <math><mi>𝑠𝑒𝑒𝑑</mi><mtext>.</mtext></math></p>
+<p>El firmante divide <math><mi>C</mi></math> en las entradas de generación de claves Bonsai y genera la clave como en «Derivación de claves» del ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-6" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>: el secreto <math><mi>K</mi></math> son los bytes 0 a 39 de <math><mi>C</mi><mtext>,</mtext></math>, la semilla pública <math><mi>S</mi></math> son los bytes 40 a 59, y los bytes 60 a 63 se descartan.</p>
+<p>Un firmante DEBE (MUST) negarse a derivar una clave conforme a esta sección en cada uno de los siguientes casos:</p>
+<ul>
+<li>La semilla no cumple los requisitos de una semilla de billetera del ZIP 32 <sup><a href="#user-content-fn-zip-0032-seeds" id="user-content-fnref-zip-0032-seeds" data-footnote-ref="" aria-describedby="footnote-label">23</a></sup>.</li>
+<li>La cuenta o el índice es <math><msup><mn>2</mn><mn>31</mn></msup></math> o más.</li>
+<li>El tipo de script no es <math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi><mtext>,</mtext></mrow></math>, el esquema no es 1, o el modo no es 0 ni 1.</li>
+</ul>
+<p>Un firmante DEBE (MUST) mantener <math><mi>𝑠𝑒𝑒𝑑</mi><mtext>,</mtext></math>, toda clave intermedia y código de cadena, <math><mi>C</mi></math> y <math><mi>K</mi></math> en secreto.</p>
+<p>La cuenta es un número que el cofirmante elige para la política. Un cofirmante NO DEBE (MUST NOT) exportar la clave de una cuenta e índice en lotes de dos políticas diferentes. Un cofirmante DEBERÍA (SHOULD) usar una cuenta separada para cada política a la que se une.</p>
+<h3 id="key-batches"><a class="hanchor" href="#key-batches" aria-hidden="true" tabindex="-1">#</a>Lotes de claves</h3>
+<p>Un lote de claves es lo que un cofirmante exporta para unirse a una política, en lugar de una clave pública extendida. Tiene los siguientes campos:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Campo</th><th>Valor</th></tr></thead><tbody><tr><td><math><mrow><mi>s</mi><mi>e</mi><mi>e</mi><mi>d</mi><mi>_</mi><mi>f</mi><mi>i</mi><mi>n</mi><mi>g</mi><mi>e</mi><mi>r</mi><mi>p</mi><mi>r</mi><mi>i</mi><mi>n</mi><mi>t</mi></mrow></math></td><td>La huella de la semilla ZIP 32 de 32 bytes <sup><a href="#user-content-fn-zip-0032-seedfp" id="user-content-fnref-zip-0032-seedfp" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup> de la semilla del cofirmante</td></tr><tr><td><math><mi>𝑎𝑐𝑐𝑜𝑢𝑛𝑡</mi></math></td><td>La cuenta, por debajo de <math><msup><mn>2</mn><mn>31</mn></msup></math></td></tr><tr><td><math><mrow><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math></td><td><math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math></td></tr><tr><td><math><mi>𝑚𝑜𝑑𝑒</mi></math></td><td>0 para regular, 1 para alto volumen</td></tr><tr><td><math><mi>𝑠𝑡𝑎𝑟𝑡</mi></math></td><td>El índice de la primera clave</td></tr><tr><td><math><mi>𝑘𝑒𝑦𝑠</mi></math></td><td><math><mrow><mi>𝑐𝑜𝑢𝑛𝑡</mi><mo>≥</mo><mn>1</mn></mrow></math> claves públicas Bonsai de 40 bytes cada una</td></tr></tbody></table>
+<p>La clave <math><mi>j</mi></math> del lote, para <math><mrow><mn>0</mn><mo>≤</mo><mi>j</mi><mo>&#x3C;</mo><mi>𝑐𝑜𝑢𝑛𝑡</mi><mtext>,</mtext></mrow></math> es la clave pública que [Key derivation for threshold wallets] da para la cuenta y el modo del lote en el índice <math><mrow><mi>𝑠𝑡𝑎𝑟𝑡</mi><mo>+</mo><mi>j</mi><mtext>.</mtext></mrow></math>. El lote cubre los índices <math><mi>𝑠𝑡𝑎𝑟𝑡</mi></math> a <math><mrow><mi>𝑠𝑡𝑎𝑟𝑡</mi><mo>+</mo><mi>𝑐𝑜𝑢𝑛𝑡</mi><mo>−</mo><mn>1</mn><mtext>,</mtext></mrow></math>, que DEBEN (MUST) estar por debajo de <math><msup><mn>2</mn><mn>31</mn></msup><mtext>.</mtext></math></p>
+<p>Un cofirmante DEBE (MUST) enviar su lote a los demás cofirmantes por un canal que lo autentique como remitente, como una reunión en persona o un grupo cifrado de extremo a extremo cuyos miembros hayan verificado las identidades de los demás. Un lote reemplazado en tránsito permitiría a un atacante poner sus propias claves en lugar de las del cofirmante.</p>
+<p>La codificación en bytes de un lote de claves aún no está especificada. Véase [Open questions].</p>
+<h3 id="pq-wallet-policy"><a class="hanchor" href="#pq-wallet-policy" aria-hidden="true" tabindex="-1">#</a>Política de billetera PQ</h3>
+<p>Una política de billetera PQ es un umbral <math><mi>k</mi></math> y una lista ordenada de <math><mi>n</mi></math> lotes de claves, uno por cada cofirmante, donde <math><mrow><mn>2</mn><mo>≤</mo><mi>n</mi><mo>≤</mo><mrow><mi>𝖬</mi><mi>𝖺</mi><mi>𝗑</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗌</mi><mi>𝗂</mi><mi>𝗀</mi><mi>𝗇</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗌</mi></mrow></mrow></math> y <math><mrow><mn>1</mn><mo>≤</mo><mi>k</mi><mo>≤</mo><mi>n</mi><mtext>.</mtext></mrow></math>. El orden de los lotes identifica a los cofirmantes. No afecta a ninguna dirección, porque las claves de un cuerpo de umbral se ordenan.</p>
+<p>El lote de claves inicial de cada cofirmante para una política DEBE (MUST) comenzar en el índice 0. Una billetera DEBE (MUST) rechazar una política inicial si el lote de algún cofirmante comienza en un índice distinto.</p>
+<p>La política define una dirección en el índice <math><mi>i</mi></math> si y solo si todo lote de la política cubre <math><mi>i</mi><mtext>.</mtext></math>. Los cofirmantes DEBERÍAN (SHOULD) exportar lotes con el mismo <math><mi>𝑐𝑜𝑢𝑛𝑡</mi><mtext>,</mtext></math> para que todos los lotes cubran los mismos índices. La dirección en el índice <math><mi>i</mi></math> es la dirección del cuerpo de umbral para <math><mi>k</mi></math> y las <math><mi>n</mi></math> claves que los lotes dan para el índice <math><mi>i</mi><mtext>,</mtext></math>, una de cada lote.</p>
+<p>Una billetera DEBE (MUST) rechazar una política en la que la misma clave pública aparezca más de una vez, en un lote o en dos lotes. Un cofirmante que copiara la clave de otro cofirmante en su propio lote podría de lo contrario satisfacer dos de las <math><mi>k</mi></math> firmas con una sola clave.</p>
+<p>Una política crece cuando los cofirmantes exportan lotes adicionales que continúan los anteriores. Cada lote adicional de un cofirmante DEBE (MUST) comenzar en el índice que sigue al último índice que cubren sus lotes anteriores, de modo que los índices que cubren los lotes de un cofirmante nunca tengan un vacío. Una billetera que ya tiene una política DEBE (MUST) rechazar una política actualizada que cambie <math><mi>k</mi><mtext>,</mtext></math> el orden o los campos de los cofirmantes, o la clave en cualquier índice que la política conservada defina. DEBE (MUST) aceptar una actualización que solo añada claves en índices superiores a los que ya conserva.</p>
+<p>Cuando una billetera acepta una política, o una actualización de ella, DEBE (MUST) hacer lo siguiente para todo índice <math><mi>i</mi></math> que la política define, antes de mostrar cualquier dirección de la política a cualquier persona o parte:</p>
+<ol>
+<li>Calcular el cuerpo de umbral y el compromiso del índice <math><mi>i</mi></math> a partir de la política, en lugar de tomarlos de otra parte, o tomar la dirección de otra parte.</li>
+<li>Comprobar, con su propio firmante, que la clave en el índice <math><mi>i</mi></math> de su propio lote es la clave que [Key derivation for threshold wallets] da para su semilla, cuenta y modo en ese índice.</li>
+</ol>
+<p>Los cofirmantes DEBERÍAN (SHOULD) también confirmarse entre sí, por un canal distinto del que llevó los lotes, que conservan la misma política.</p>
+<p>Una billetera DEBE (MUST) almacenar la política, y DEBE (MUST) almacenar el registro de cada índice emitido antes de mostrar la dirección de ese índice. Ambos registros DEBEN (MUST) sobrevivir a un reinicio. Una billetera DEBE (MUST) observar el compromiso de todo índice que su política define. La semilla por sí sola no recupera ninguna dirección, porque ningún cofirmante puede derivar las claves de otro cofirmante. Un cofirmante por lo tanto DEBE (MUST) conservar una copia de la política con su respaldo de semilla.</p>
+<h3 id="change-for-threshold-wallets"><a class="hanchor" href="#change-for-threshold-wallets" aria-hidden="true" tabindex="-1">#</a>Cambio para billeteras de umbral</h3>
+<p>La siguiente restricción se aplica bajo la Revisión 1. Refleja la restricción del ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-7" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> a una ventana de una clave externa, y los propietarios de este ZIP tienen la intención de eliminarla en una revisión posterior.</p>
+<p>Cuando una transacción que gasta monedas de umbral paga el cambio a una salida PQ, esa salida DEBE (MUST) llevar el formato, el esquema y el compromiso de una de las monedas PQ que la transacción gasta.</p>
+<p>Un firmante NO DEBE (MUST NOT) presentar una salida a su usuario como cambio a menos que conserve la política, y el formato, el esquema y el compromiso de esa salida sean iguales a los de una moneda PQ que la transacción gasta y sean formato 0, esquema 1 y el compromiso del cuerpo de umbral de la política en un índice que la política define. Un firmante DEBE (MUST) presentar toda otra salida como un pago.</p>
+<p>Coincidir con una moneda gastada no basta por sí solo, ni tampoco una moneda gastada cuyo cuerpo contenga la clave del firmante. El participante que construye el PCZT elige sus entradas. Puede añadir una moneda de una dirección que solo él puede gastar, como un cuerpo 1-de-2 sobre una de las claves del firmante y una clave propia, y pagar el resto de la transacción a esa dirección.</p>
+<h3 id="pq-transaction-construction"><a class="hanchor" href="#pq-transaction-construction" aria-hidden="true" tabindex="-1">#</a>Construcción de transacciones PQ</h3>
+<p>El flujo de trabajo de construcción de transacciones de [Construcción de transacciones] se aplica, con los siguientes cambios para las entradas PQ que gastan cuerpos de umbral:</p>
+<ul>
+<li>
+<p>El participante que construye el PCZT <sup><a href="#user-content-fn-zip-pczt" id="user-content-fnref-zip-pczt-3" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> establece, para cada una de esas entradas, la moneda, el cuerpo de umbral y un mapa de origen de clave por clave. El mapa toma una clave pública de 40 bytes del cuerpo a su origen de clave: la huella de la semilla del cofirmante, la ruta de derivación <math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><msup><mn>48</mn><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo separator="true">,</mo><msup><mrow><mi>c</mi><mi>o</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo separator="true">,</mo><msup><mi>𝑎𝑐𝑐𝑜𝑢𝑛𝑡</mi><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo separator="true">,</mo><msup><mrow><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo separator="true">,</mo><msup><mi>𝑖𝑛𝑑𝑒𝑥</mi><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math> y la etiqueta <math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mi>𝑠𝑐ℎ𝑒𝑚𝑒</mi><mo separator="true">,</mo><mi>𝑚𝑜𝑑𝑒</mi><mo fence="true" form="postfix" stretchy="false">]</mo><mtext>.</mtext></mrow></math>. DEBERÍA (SHOULD) contener una entrada para cada clave del cuerpo.</p>
+</li>
+<li>
+<p>El cambio se paga como se especifica en [Cambio para billeteras de umbral], en lugar de una dirección de cambio en la ruta <code>m/48'/coin_type'/account'/133000'/1/*</code>. La billetera de cada participante DEBE (MUST) verificar que toda salida que trate como cambio cumpla esa sección.</p>
+</li>
+<li>
+<p>Un firmante firma una entrada PQ solo si se cumple todo lo siguiente:</p>
+<ul>
+<li>El mapa de orígenes de clave tiene una entrada con su propia huella de semilla.</li>
+<li>La clave que deriva en ese origen es igual a la clave pública de esa entrada.</li>
+<li>El cuerpo de la entrada es un cuerpo de umbral que contiene esa clave, y su compromiso es igual al compromiso de la moneda que la entrada gasta.</li>
+<li>Si el firmante conserva la política, el cuerpo es el cuerpo de umbral de la política en el índice de ese origen.</li>
+</ul>
+<p>Un firmante que no conserva la política DEBERÍA (SHOULD) mostrar a su usuario <math><mi>k</mi></math> y <math><mi>n</mi></math> del cuerpo.</p>
+</li>
+<li>
+<p>El firmante calcula el resumen de firma de la entrada y lo firma con Bonsai bajo el contexto <code>ZcashT</code>, como se especifica en el ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-9" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Añade la firma al mapa de firmas por clave de la entrada, que toma una clave pública de 40 bytes a una firma de 7,812 bytes.</p>
+</li>
+<li>
+<p>Un combinador fusiona los mapas de firmas por clave de los PCZT que recibe. Si dos PCZT contienen firmas diferentes para una clave, DEBE (MUST) conservar una que haya verificado o negarse a fusionarlos. Un firmante Bonsai puede generar varias firmas válidas de un mismo resumen, de modo que ambas pueden ser válidas, pero un combinador que no puede verificarlas no puede decir cuál lo es.</p>
+</li>
+<li>
+<p>El participante que finaliza la transacción elige exactamente <math><mi>k</mi></math> entradas del mapa de firmas de cada entrada, y escribe el script de entrada como se especifica en [Gastar un cuerpo de umbral]. Si el mapa contiene más de <math><mi>k</mi></math> firmas, las adicionales se omiten. Los mapas por clave se limpian entonces.</p>
+</li>
+</ul>
+<p>La codificación de los mapas por clave en un PCZT queda a cargo del formato PCZT <sup><a href="#user-content-fn-zip-pczt" id="user-content-fnref-zip-pczt-4" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>. Véanse las [Preguntas abiertas].</p>
+<p>Una firma Bonsai tiene 7,812 bytes. Un PCZT que gasta <math><mi>m</mi></math> monedas de umbral y lleva <math><mi>k</mi></math> firmas por cada una lleva unos <math><mrow><mn>7,812</mn><mo>⋅</mo><mi>k</mi><mi>m</mi></mrow></math> bytes de firmas. Un canal que transmite PCZT, como una secuencia de códigos QR, necesita transmitir esa cantidad.</p>
+<h3 id="signing-budget-for-threshold-wallets"><a class="hanchor" href="#signing-budget-for-threshold-wallets" aria-hidden="true" tabindex="-1">#</a>Presupuesto de firmas para billeteras de umbral</h3>
+<p>Cada gasto de una moneda en el índice <math><mi>i</mi></math> usa una firma de cada una de las <math><mi>k</mi></math> claves de firma en el índice <math><mi>i</mi><mtext>.</mtext></math> El ZIP 273 no ofrece una forma de que una firma autorice varias entradas. El cambio regresa a una dirección de la que la transacción gasta. Por lo tanto, una clave hace aproximadamente una firma por cada moneda de su dirección que ayuda a gastar.</p>
+<p>Una clave DEBE (MUST) mantenerse dentro del presupuesto de firmas de su modo <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-6" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>: <math><msup><mn>2</mn><mn>21</mn></msup></math> firmas para una clave regular y <math><msup><mn>2</mn><mn>28</mn></msup></math> para una clave de alto volumen. Los cofirmantes DEBERÍAN (SHOULD) usar claves de alto volumen para una dirección que pueda recibir más de <math><msup><mn>2</mn><mn>21</mn></msup></math> monedas a lo largo de su vida, como una dirección pagada en cada bloque. A una moneda cada 75 segundos, esa dirección recibe <math><msup><mn>2</mn><mn>21</mn></msup></math> monedas en menos de cinco años. Un firmante NO DEBERÍA (SHOULD NOT) firmar la misma entrada más de una vez, ya que cada firma cuenta hacia el presupuesto.</p>
+<h1 id="examples"><a class="hanchor" href="#examples" aria-hidden="true" tabindex="-1">#</a>Ejemplos</h1>
+<h2 id="2-of-3-p2sh-multisig-on-zcash-mainnet"><a class="hanchor" href="#2-of-3-p2sh-multisig-on-zcash-mainnet" aria-hidden="true" tabindex="-1">#</a>Multisig P2SH de 2 de 3 en el mainnet de Zcash</h2>
+<p>Sean las semillas de los tres participantes (en hexadecimal):</p>
+<pre><code>[
+  "0101010101010101010101010101010101010101010101010101010101010101",
+  "0202020202020202020202020202020202020202020202020202020202020202",
+  "0303030303030303030303030303030303030303030303030303030303030303"
+]
+</code></pre>
+<p>POR HACER: Actualizar el ejemplo de abajo con huellas de clave reales y codificaciones xpub.</p>
+<p>La plantilla de descriptor de billetera para este multisig es:</p>
+<pre><code>sh(sortedmulti(2,@0/**,@1/**,@2/**))
+</code></pre>
+<p>Las tres partes derivan cada una su clave pública extendida transparente desde su respectiva semilla de billetera, usando la ruta <code>m/48'/133'/0'/133000'</code>. Luego, las partes combinan sus respectivas claves para producir un vector de información de clave <sup><a href="#user-content-fn-bip-0388-key-information-vector" id="user-content-fnref-bip-0388-key-information-vector-2" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>:</p>
+<pre><code>[
+  "[MSTKFP_0/48'/133'/0'/133000']EXTENDED_PUBLIC_KEY_0",
+  "[MSTKFP_1/48'/133'/0'/133000']EXTENDED_PUBLIC_KEY_1",
+  "[MSTKFP_2/48'/133'/0'/133000']EXTENDED_PUBLIC_KEY_2"
+]
+</code></pre>
+<p>La política de billetera es la composición de la plantilla de descriptor de billetera y el vector de información de clave. El descriptor multirruta correspondiente <sup><a href="#user-content-fn-bip-0389" id="user-content-fnref-bip-0389" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup> derivado de esta política <sup><a href="#user-content-fn-bip-0388-descriptor-derivation" id="user-content-fnref-bip-0388-descriptor-derivation" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup> es (saltos de línea y espacios en blanco añadidos por legibilidad):</p>
+<pre><code>sh(
+  sortedmulti(
+    2,
+    [MSTKFP_0/48'/133'/0'/133000']EXTENDED_PUBLIC_KEY_0/&#x3C;0;1>/*,
+    [MSTKFP_1/48'/133'/0'/133000']EXTENDED_PUBLIC_KEY_1/&#x3C;0;1>/*,
+    [MSTKFP_2/48'/133'/0'/133000']EXTENDED_PUBLIC_KEY_2/&#x3C;0;1>/*
+  )
+)
+</code></pre>
+<h2 id="2-of-3-post-quantum-threshold-wallet-on-testnet"><a class="hanchor" href="#2-of-3-post-quantum-threshold-wallet-on-testnet" aria-hidden="true" tabindex="-1">#</a>Billetera de umbral post-cuántica 2-de-3 en Testnet</h2>
+<p>Este ejemplo no es normativo. Se añadirán vectores de prueba una vez que <math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math> y <math><mrow><mi>𝖢</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗑</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗍</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi></mrow></math> queden fijados.</p>
+<p>Tres cofirmantes exportan cada uno un lote con cuenta 0, modo regular, inicio 0 y cantidad 10. Cada uno deriva sus claves en las rutas <code>m_pq/48'/1'/0'/133273'/(i', [01, 00])</code> para <math><mrow><mi>i</mi><mo>=</mo><mn>0</mn><mo separator="true">,</mo><mi>…</mi><mo separator="true">,</mo><mn>9</mn><mtext>.</mtext></mrow></math>. Con <math><mrow><mi>k</mi><mo>=</mo><mn>2</mn><mtext>,</mtext></mrow></math>, la política define direcciones en los índices 0 a 9. Sean <code>PK_A</code>, <code>PK_B</code> y <code>PK_C</code> las tres claves en el índice 0 ordenadas de forma ascendente. El cuerpo de umbral del índice 0 tiene 128 bytes:</p>
+<pre><code>28 PK_A ba  28 PK_B bc  28 PK_C bc  52 9c
+</code></pre>
+<p>Un gasto firmado por las claves <code>PK_A</code> y <code>PK_C</code> tiene el script de entrada de 15 761 bytes</p>
+<pre><code>4d 841e SIG_C  00  4d 841e SIG_A  4c 80 BODY
+</code></pre>
+<p>es decir, la firma para <code>PK_C</code>, un elemento vacío para <code>PK_B</code>, la firma para <code>PK_A</code> y el cuerpo.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Justificación</h1>
+<p>La decisión de usar BIP 48 significa que los participantes no están restringidos a construir una única dirección P2SH; una vez que una billetera ha obtenido la política de billetera completa, puede (sin coordinación adicional) producir la misma secuencia determinista de direcciones P2SH que cualquier otro participante.</p>
+<p>Especificamos un <math><mrow><mi>s</mi><mi>c</mi><mi>r</mi><mi>i</mi><mi>p</mi><mi>t</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> con alta probabilidad de no colisionar, en lugar de usar un componente de ruta de <math><msup><mn>0</mn><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup></math> (el hueco dejado en BIP 48) o de <math><msup><mn>2</mn><mo lspace="0em" rspace="0em" class="tml-prime">′</mo></msup></math> (la siguiente constante sin asignar en BIP 48), porque ambos valores fueron propuestos y rechazados en el pasado como referencias a P2SH. Esto significa que no hay beneficio de compatibilidad en intentar usar uno u otro, y la probabilidad de una colisión con algún otro caso de uso es mayor. En su lugar, elegimos un valor cuyo prefijo (en decimal) es el <math><mrow><mi>c</mi><mi>o</mi><mi>i</mi><mi>n</mi><mi>_</mi><mi>t</mi><mi>y</mi><mi>p</mi><mi>e</mi></mrow></math> de SLIP 44 <sup><a href="#user-content-fn-slip-0044" id="user-content-fnref-slip-0044-3" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> para el mainnet de Zcash, lo cual es sumamente improbable que ocurra orgánicamente en otra especificación relacionada.</p>
+<p>Al no usar BIP 45, las direcciones de Zcash no serán compatibles con las rutas de derivación P2SH de BIP 45. Consideramos esto aceptable porque explícitamente no queremos que los usuarios que usan la misma frase mnemotécnica para Bitcoin y Zcash produzcan direcciones que reutilicen las mismas claves públicas.</p>
+<p>Al no usar BIP 45 (con un elemento de ruta <math><mrow><mi>c</mi><mi>o</mi><mi>s</mi><mi>i</mi><mi>g</mi><mi>n</mi><mi>e</mi><mi>r</mi><mi>_</mi><mi>i</mi><mi>n</mi><mi>d</mi><mi>e</mi><mi>x</mi></mrow></math>), todos los cosignatarios producen la misma secuencia de direcciones P2SH. Esto es bueno para acordar, por ejemplo, la dirección del mainnet de las Key-Holder Organizations del ZIP 1016 <sup><a href="#user-content-fn-zip-1016" id="user-content-fnref-zip-1016-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, pero en el uso general significa que dos cosignatarios que propongan transacciones pueden competir y usar la misma dirección P2SH dos veces. Esto podría resultar en una situación donde distintos miembros del conjunto de firmantes dan inadvertidamente la misma dirección P2SH a distintos contrapartes, vinculando la actividad de pago asociada. Consideramos aceptable esta compensación porque se alinea con lo que las billeteras de hardware han hecho durante años (lo que implica que los usuarios están conformes con la usabilidad). Consideramos aceptable el riesgo porque evitar la vinculación entre direcciones transparentes es difícil en cualquier caso, y no es algo que Zcash intente evitar activamente (los protocolos blindados están diseñados para este caso de uso).</p>
+<h2 id="rationale-for-post-quantum-threshold-wallets"><a class="hanchor" href="#rationale-for-post-quantum-threshold-wallets" aria-hidden="true" tabindex="-1">#</a>Justificación de las billeteras de umbral post-cuánticas</h2>
+<h3 id="no-threshold-bonsai"><a class="hanchor" href="#no-threshold-bonsai" aria-hidden="true" tabindex="-1">#</a>Sin umbral Bonsai</h3>
+<p>Bonsai es un esquema de firma basado en hash. Ningún método conocido permite que varias partes hagan una firma Bonsai con una clave compartida, o combinen claves Bonsai en una clave pública, sin una parte que conozca el secreto completo o un cálculo multiparte sobre cada hash de firma. Una billetera de hardware no puede ejecutar tal cálculo en un tiempo razonable, y una parte que tuviera el secreto completo anularía el propósito de un umbral. La Revisión 1 por lo tanto pone el umbral en el cuerpo, como hace la Revisión 0 con <code>OP_CHECKMULTISIG</code>. Cada cosignatario firma por su cuenta, con su propia clave, en su propio dispositivo. El costo es que un gasto lleva <math><mi>k</mi></math> firmas completas.</p>
+<h3 id="one-scheme-per-body"><a class="hanchor" href="#one-scheme-per-body" aria-hidden="true" tabindex="-1">#</a>Un esquema por cuerpo</h3>
+<p>Una salida PQ nombra un esquema, y ese esquema fija el tamaño de clave, el tamaño de firma y el algoritmo de verificación de cada comprobación en su cuerpo <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-10" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Un cuerpo no puede contener una clave ECDSA, porque el ZIP 273 hace que los opcodes heredados de comprobación de firma sean inválidos en un cuerpo. Tampoco puede contener una clave de un esquema PQ posterior, y el ZIP 273 lista los scripts que necesitan firmas de más de un esquema como un no-requisito. Cada cosignatario de una política de Revisión 1 por lo tanto necesita un firmante que soporte Bonsai. Una política no puede mezclar un cosignatario Bonsai con una billetera de hardware que solo soporte ECDSA. Mover fondos de una dirección de Revisión 0 a una dirección de Revisión 1 es un pago ordinario.</p>
+<h3 id="sorted-keys"><a class="hanchor" href="#sorted-keys" aria-hidden="true" tabindex="-1">#</a>Claves ordenadas</h3>
+<p>Como en BIP 67 <sup><a href="#user-content-fn-bip-0067" id="user-content-fnref-bip-0067" data-footnote-ref="" aria-describedby="footnote-label">27</a></sup> y BIP 387 <sup><a href="#user-content-fn-bip-0387" id="user-content-fnref-bip-0387-2" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>, ordenar las claves da a cada cosignatario el mismo cuerpo sin importar el orden en el que recibió los lotes. El orden de los lotes en una política nombra a los cosignatarios, y nada más.</p>
+<h3 id="key-batches-instead-of-extended-public-keys"><a class="hanchor" href="#key-batches-instead-of-extended-public-keys" aria-hidden="true" tabindex="-1">#</a>Lotes de claves en lugar de claves públicas extendidas</h3>
+<p>La Revisión 0 comparte una clave pública extendida por cosignatario, y cada cosignatario deriva todas las claves posteriores a partir de ellas. Bonsai no tiene derivación pública, así que esto es imposible: solo el titular de una semilla puede calcular una clave pública a partir de ella <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-8" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>. Cada cosignatario por lo tanto calcula sus claves con anticipación y las exporta. La generación de claves puede tardar más de 8 segundos por clave en algunos firmantes de hardware <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-7" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>, por lo que un lote se mantiene corto y se extiende cuando la política necesita más direcciones.</p>
+<p>Usar la clave de cada cosignatario en el mismo índice para una dirección mantiene la regla simple, permite que un cosignatario compruebe su propia clave en cada índice sin ver las derivaciones de los demás, y da a cada dirección sus propias claves. Una política que cambiara la clave en un índice emitido movería fondos que los pagadores envían a esa dirección fuera del alcance de los cosignatarios, por lo que los índices ya definidos nunca cambian.</p>
+<p>Un cosignatario no puede comprobar que las claves de otro cosignatario estén derivadas honestamente. La regla de que cada billetera comprueba su propia clave en cada índice significa que no se puede entregar ninguna dirección que deje fuera a un cosignatario. El canal autenticado, y la comparación de políticas, impiden que un tercero reemplace un lote.</p>
+<h3 id="the-key-derivation-path"><a class="hanchor" href="#the-key-derivation-path" aria-hidden="true" tabindex="-1">#</a>La ruta de derivación de claves</h3>
+<p>La ruta sigue ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-9" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>: cada nivel es reforzado, ya que la derivación pública no ofrece nada para Bonsai, y la etiqueta lleva el esquema y el modo para que los dos modos den semillas públicas no relacionadas. La Revisión 1 usa la misma cadena de contexto que ZIP 333. Para una semilla dada, las dos rutas por lo tanto comparten la raíz <code>m_pq</code> y se dividen en su primer hijo reforzado: <code>48'</code> para billeteras de umbral y <code>333'</code> para billeteras de clave única. Incluso cuando la cuenta y el índice de dirección coinciden, las dos billeteras derivan claves separadas. La adopción de la Revisión 1 requiere una entrada ZIP 48 en la tabla de subárboles registrados de ZIP 32.</p>
+<p>La ruta conserva los niveles de cuenta y tipo de script de la Revisión 0. No tiene nivel de cambio, porque bajo [Cambio para billeteras de umbral] no se deriva ninguna dirección de cambio. El tipo de script <math><mrow><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>133273</mn></mrow></math> lleva como prefijo el tipo de moneda SLIP 44 de Zcash, como lo hace el 133000 de la Revisión 0, y termina en el número de ZIP 273.</p>
+<h3 id="change-to-a-spent-address"><a class="hanchor" href="#change-to-a-spent-address" aria-hidden="true" tabindex="-1">#</a>Cambio a una dirección gastada</h3>
+<p>Bajo la restricción en [Cambio para billeteras de umbral], una transacción no deriva ninguna clave nueva. Una dirección de cambio nueva necesitaría una clave nueva de cada cosignatario, cada una tomando varios segundos en un firmante de hardware, antes de que la transacción pudiera construirse. Un firmante que tiene la política también puede comprobar el cambio por sí mismo: calcula el cuerpo de cada índice a partir de la política, por lo que una salida con el compromiso de uno de ellos, que la transacción también gasta, paga las mismas claves y el mismo umbral. Un firmante sin la política no puede distinguir el cuerpo de la política de otro cuerpo que contiene su clave, así que muestra cada salida como un pago.</p>
+<p>El costo es el mismo que bajo la restricción de ZIP 333. El cambio queda vinculado a la dirección de la que provino, y cada gasto de la dirección usa el presupuesto de firma de sus claves.</p>
+<h3 id="at-most-20-cosigners"><a class="hanchor" href="#at-most-20-cosigners" aria-hidden="true" tabindex="-1">#</a>A lo más 20 cosignatarios</h3>
+<p>ZIP 273 permite a lo más 20 comprobaciones con firma en una entrada. Con <math><mi>n</mi></math> a lo más 20, cada umbral <math><mrow><mi>k</mi><mo>≤</mo><mi>n</mi></mrow></math> se puede gastar. El límite también restringe un cuerpo de umbral a 843 bytes y un script de entrada a 157 146 bytes, por debajo del límite de retransmisión de 166 912 bytes para un script de entrada PQ <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-11" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>.</p>
+<h3 id="size-and-fees"><a class="hanchor" href="#size-and-fees" aria-hidden="true" tabindex="-1">#</a>Tamaño y comisiones</h3>
+<p>Un gasto de umbral es grande. La tabla da el tamaño de una entrada, contado como en "Comisiones" de ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-12" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, y sus acciones lógicas bajo ZIP 317 <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Política</th><th align="right">Cuerpo (bytes)</th><th align="right">Script de entrada (bytes)</th><th align="right">Entrada (bytes)</th><th align="right">Acciones lógicas</th></tr></thead><tbody><tr><td>2-de-2</td><td align="right">86</td><td align="right">15,718</td><td align="right">15,763</td><td align="right">106</td></tr><tr><td>2-de-3</td><td align="right">128</td><td align="right">15,761</td><td align="right">15,806</td><td align="right">106</td></tr><tr><td>3-de-5</td><td align="right">212</td><td align="right">23,661</td><td align="right">23,706</td><td align="right">159</td></tr><tr><td>20-de-20</td><td align="right">843</td><td align="right">157,146</td><td align="right">157,193</td><td align="right">1,048</td></tr></tbody></table>
+<p>Una entrada 2-de-3 es de unos 15,8 KB, comparada con unos 300 bytes para una entrada P2SH 2-de-3 de la Revisión 0. Con una comisión marginal de 5000 zatoshi por acción lógica, su parte de la comisión es de 530 000 zatoshi. El tamaño proviene casi en su totalidad de las firmas <math><mi>k</mi></math>, y los elementos vacíos y claves adicionales de un <math><mi>n</mi></math> mayor agregan poco. Monedas menos numerosas y más grandes cuestan menos de gastar que muchas pequeñas. El límite de retransmisión de 320 000 bytes para una transacción completa <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-13" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> permite dos entradas 20-de-20, o unas veinte entradas 2-de-3, por transacción.</p>
+<h1 id="open-questions"><a class="hanchor" href="#open-questions" aria-hidden="true" tabindex="-1">#</a>Preguntas abiertas</h1>
+<ul>
+<li><strong>Script type constant.</strong> The value <math><mrow><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow><mo>=</mo><mn>133273</mn></mrow></math> is provisional. Any
+change to it changes every key of Revision 1.</li>
+<li><strong>Codificación por lotes.</strong> Este borrador especifica los campos de un lote de claves, pero no su codificación en bytes, ni la codificación de una política, un hash con el que los cofirmantes comparan políticas, ni la codificación en bytes de los campos PCZT para los orígenes de clave y las firmas por clave. Un origen de clave de un cofirmante de umbral nombra el árbol de este ZIP y <math><mrow><mi>𝖯</mi><mi>𝖰</mi><mi>𝖲</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖳</mi><mi>𝗒</mi><mi>𝗉</mi><mi>𝖾</mi></mrow></math> además de la huella de semilla, cuenta, índice y modo, de modo que un firmante derive bajo el número de ZIP 48 y no bajo el ZIP 333.</li>
+</ul>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Implementación de referencia</h1>
+<p>Por determinar</p>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>Referencias</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Notas al pie</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Información sobre BCP 14 — «RFC 2119: Key words for use in RFCs to Indicate Requirement Levels» y «RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words»</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-networks">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#networks">Zcash Protocol Specification (Especificación del Protocolo Zcash), versión 2024.5.1. Sección 3.12: Mainnet y Testnet</a> <a href="#user-content-fnref-protocol-networks" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0274">
+<p><a href="/zip/274/">ZIP 274: Bonsai: A Post-Quantum Transparent Signature Scheme</a> <a href="#user-content-fnref-zip-0274" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0274-2" data-footnote-backref="" aria-label="Back to reference 3-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0274-3" data-footnote-backref="" aria-label="Back to reference 3-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0274-4" data-footnote-backref="" aria-label="Back to reference 3-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0274-5" data-footnote-backref="" aria-label="Back to reference 3-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0274-6" data-footnote-backref="" aria-label="Back to reference 3-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0274-7" data-footnote-backref="" aria-label="Back to reference 3-7" class="data-footnote-backref">↩<sup>7</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0273">
+<a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a>
+ 
+<a href="#user-content-fnref-zip-0273-2" data-footnote-backref="" aria-label="Back to reference 4-2" class="data-footnote-backref">↩<sup>2</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-3" data-footnote-backref="" aria-label="Back to reference 4-3" class="data-footnote-backref">↩<sup>3</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-4" data-footnote-backref="" aria-label="Back to reference 4-4" class="data-footnote-backref">↩<sup>4</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-5" data-footnote-backref="" aria-label="Back to reference 4-5" class="data-footnote-backref">↩<sup>5</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-6" data-footnote-backref="" aria-label="Back to reference 4-6" class="data-footnote-backref">↩<sup>6</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-7" data-footnote-backref="" aria-label="Back to reference 4-7" class="data-footnote-backref">↩<sup>7</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-8" data-footnote-backref="" aria-label="Back to reference 4-8" class="data-footnote-backref">↩<sup>8</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-9" data-footnote-backref="" aria-label="Back to reference 4-9" class="data-footnote-backref">↩<sup>9</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-10" data-footnote-backref="" aria-label="Back to reference 4-10" class="data-footnote-backref">↩<sup>10</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-11" data-footnote-backref="" aria-label="Back to reference 4-11" class="data-footnote-backref">↩<sup>11</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-12" data-footnote-backref="" aria-label="Back to reference 4-12" class="data-footnote-backref">↩<sup>12</sup></a>
+ 
+<a href="#user-content-fnref-zip-0273-13" data-footnote-backref="" aria-label="Back to reference 4-13" class="data-footnote-backref">↩<sup>13</sup></a>
+</li>
+<li id="user-content-fn-zip-0333">
+<p><a href="/zip/333/">ZIP 333: Post-Quantum Transparent Key and Address Derivation</a> <a href="#user-content-fnref-zip-0333" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0333-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0333-3" data-footnote-backref="" aria-label="Back to reference 5-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0333-4" data-footnote-backref="" aria-label="Back to reference 5-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0333-5" data-footnote-backref="" aria-label="Back to reference 5-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0333-6" data-footnote-backref="" aria-label="Back to reference 5-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0333-7" data-footnote-backref="" aria-label="Back to reference 5-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-zip-0333-8" data-footnote-backref="" aria-label="Back to reference 5-8" class="data-footnote-backref">↩<sup>8</sup></a> <a href="#user-content-fnref-zip-0333-9" data-footnote-backref="" aria-label="Back to reference 5-9" class="data-footnote-backref">↩<sup>9</sup></a></p>
+</li>
+<li id="user-content-fn-bip-0032">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki">BIP 32: Hierarchical Deterministic Wallets</a> <a href="#user-content-fnref-bip-0032" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0045">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0045.mediawiki">BIP 45: Structure for Deterministic P2SH Multisignature Wallets</a> <a href="#user-content-fnref-bip-0045" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0048">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0048.mediawiki">BIP 48: Multi-Script Hierarchy for Multi-Sig Wallets</a> <a href="#user-content-fnref-bip-0048" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-bip-0048-2" data-footnote-backref="" aria-label="Back to reference 8-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-bip-0087">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0087.mediawiki">BIP 87: Hierarchy for Deterministic Multisig Wallets</a> <a href="#user-content-fnref-bip-0087" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-1016">
+<p><a href="/zip/1016/">ZIP 1016: Modelo de Financiación por los Tenedores de Monedas y por la Comunidad</a> <a href="#user-content-fnref-zip-1016" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-1016-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-pczt">
+<p><a href="/zip/374/">ZIP 374: Formato de transacción de Zcash parcialmente creada</a> <a href="#user-content-fnref-zip-pczt" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-pczt-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-pczt-3" data-footnote-backref="" aria-label="Back to reference 11-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-pczt-4" data-footnote-backref="" aria-label="Back to reference 11-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-slip-0044">
+<p><a href="https://github.com/satoshilabs/slips/blob/master/slip-0044.md">SLIP-0044: Tipos de moneda registrados para BIP-0044</a> <a href="#user-content-fnref-slip-0044" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-slip-0044-2" data-footnote-backref="" aria-label="Back to reference 12-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-slip-0044-3" data-footnote-backref="" aria-label="Back to reference 12-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-bip-0383">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0383.mediawiki">BIP 383: Multisig Output Script Descriptors</a> <a href="#user-content-fnref-bip-0383" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0381">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0381.mediawiki">BIP 381: Non-Segwit Output Script Descriptors</a> <a href="#user-content-fnref-bip-0381" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0388">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0388.mediawiki">BIP 388: Wallet Policies for Descriptor Wallets</a> <a href="#user-content-fnref-bip-0388" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0039">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki">BIP 39: Mnemonic code for generating deterministic keys</a> <a href="#user-content-fnref-bip-0039" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0380">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0380.mediawiki">BIP 380: Output Script Descriptors General Operation</a> <a href="#user-content-fnref-bip-0380" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0388-key-information-vector">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0388.mediawiki#key-information-vector">BIP 388: Wallet Policies for Descriptor Wallets. Key information vector</a> <a href="#user-content-fnref-bip-0388-key-information-vector" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-bip-0388-key-information-vector-2" data-footnote-backref="" aria-label="Back to reference 18-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-bip-0387">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0387.mediawiki">BIP 387: Descriptores de script de salida multifirma para Tapscript</a> <a href="#user-content-fnref-bip-0387" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-bip-0387-2" data-footnote-backref="" aria-label="Back to reference 19-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0316">
+<p><a href="/zip/316/">ZIP 316: Direcciones unificadas y claves de visualización unificadas</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0032-registered">
+<p><a href="/zip/32/#specification-registered-key-derivation">ZIP 32: Billeteras deterministas jerárquicas blindadas. Sección: Especificación: Derivación de claves registrada</a> <a href="#user-content-fnref-zip-0032-registered" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0032-cryptovalue">
+<p><a href="/zip/32/#full-width-child-cryptovalue-derivation">ZIP 32: Billeteras deterministas jerárquicas blindadas. Sección: Derivación de criptovalor hijo de ancho completo</a> <a href="#user-content-fnref-zip-0032-cryptovalue" data-footnote-backref="" aria-label="Back to reference 22" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0032-seeds">
+<p><a href="/zip/32/#specification-wallet-seeds">ZIP 32: Billeteras deterministas jerárquicas blindadas. Sección: Especificación: Semillas de billeteras</a> <a href="#user-content-fnref-zip-0032-seeds" data-footnote-backref="" aria-label="Back to reference 23" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0032-seedfp">
+<p><a href="/zip/32/#seed-fingerprints">ZIP 32: Billeteras deterministas jerárquicas blindadas. Sección: Huellas de semillas</a> <a href="#user-content-fnref-zip-0032-seedfp" data-footnote-backref="" aria-label="Back to reference 24" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0389">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0389.mediawiki">BIP 389: Multipath Descriptor Key Expressions</a> <a href="#user-content-fnref-bip-0389" data-footnote-backref="" aria-label="Back to reference 25" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0388-descriptor-derivation">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0388.mediawiki#descriptor-derivation">BIP 388: Wallet Policies for Descriptor Wallets. Descriptor derivation</a> <a href="#user-content-fnref-bip-0388-descriptor-derivation" data-footnote-backref="" aria-label="Back to reference 26" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip-0067">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0067.mediawiki">BIP 67: Direcciones multifirma pay-to-script-hash deterministas mediante la ordenación de claves públicas</a> <a href="#user-content-fnref-bip-0067" data-footnote-backref="" aria-label="Back to reference 27" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0317">
+<p><a href="/zip/317/">ZIP 317: Proportional Transfer Fee Mechanism</a> <a href="#user-content-fnref-zip-0317" data-footnote-backref="" aria-label="Back to reference 28" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
