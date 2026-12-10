@@ -425,19 +425,22 @@ async function main(): Promise<void> {
         }
     }
     const ZIP_NUM_RE = /zip[\s_.-]?#?\s?(?:0*)(\d{1,4})\b/i;
+    /* The ZIPs and drafts of a pull request are those whose file it changes,
+     * and those whose Pull-Request header names it. A mention in the title,
+     * body or branch name counts only when the file list is not available. */
     function mapPrToZips(pr: GithubPull, files: GithubFile[] | null): Array<number | string> {
         const hits = new Set<number | string>();
         for (const ref of prClaimIndex.get(pr.number) ?? [])
             hits.add(ref);
-        const haystacks = [pr.title ?? "", pr.body ?? "", pr.head?.ref ?? ""];
         if (files) {
             for (const f of files) {
                 const m = f.filename.match(/^(?:zips\/)?(zip-0*(\d{1,4})|draft-([a-z0-9-]+))\.(?:md|rst)$/i);
                 if (m)
                     hits.add(m[2] !== undefined ? Number(m[2]) : `draft-${m[3]}`);
             }
+            return [...hits];
         }
-        for (const h of haystacks) {
+        for (const h of [pr.title ?? "", pr.body ?? "", pr.head?.ref ?? ""]) {
             if (!h)
                 continue;
             const zm = h.match(ZIP_NUM_RE);
