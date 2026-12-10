@@ -1,0 +1,626 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this
+document are to be interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only
+when, they appear in all capitals.</p>
+<p>The term "network upgrade" in this document is to be interpreted as described
+in ZIP 200. <sup><a href="#user-content-fn-zip-0200" id="user-content-fnref-zip-0200" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<p>The character § is used when referring to sections of the Zcash Protocol
+Specification. <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup></p>
+<p>The terms "Mainnet" and "Testnet" are to be interpreted as described in
+§ 3.12 ‘Mainnet and Testnet’. <sup><a href="#user-content-fn-protocol-networks" id="user-content-fnref-protocol-networks" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup></p>
+<p>The term "full validator" is to be interpreted as described in § 3.3 ‘The
+Block Chain’. <sup><a href="#user-content-fn-protocol-blockchain" id="user-content-fnref-protocol-blockchain" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup></p>
+<p>Following the convention of ZIP 229 <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>, <em>Sapling pool</em>, <em>Orchard
+pool</em> and <em>Ironwood pool</em> refer to chain value pools, as distinct from the
+protocols that operate on them.</p>
+<p>The terms below are to be interpreted as follows:</p>
+<dl><dt>Freezable pool</dt><dd>One of the <em>Sapling pool</em>, the <em>Orchard pool</em>, and the <em>Ironwood pool</em>.</dd><dt>Freeze height</dt><dd>For a freezable pool <math><mi>P</mi></math> and a network, the consensus parameter
+FREEZE_HEIGHT(<math><mi>P</mi></math>) defined in [Freeze parameters].</dd><dt>Frozen pool</dt><dd>A freezable pool <math><mi>P</mi></math> at a block height greater than or equal to
+FREEZE_HEIGHT(<math><mi>P</mi></math>).</dd><dt>Freeze announcement</dt><dd>A publication, as specified in [Freeze announcements], that assigns one or
+more freeze heights.</dd><dt>Effective freeze height</dt><dd>A full validator's local value for a freeze height, as specified in
+[Effective freeze heights].</dd><dt>Enforced freeze</dt><dd>A freeze of <math><mi>P</mi></math> is enforced when the chain with the most work, among chains
+that are valid under the consensus rules without this ZIP, contains no block
+that violates [Consensus rules for a frozen pool] for <math><mi>P</mi></math> at heights from
+FREEZE_HEIGHT(<math><mi>P</mi></math>) to FREEZE_HEIGHT(<math><mi>P</mi></math>) + FREEZE_CONFIRMATION_DEPTH.</dd></dl>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>This proposal defines a soft fork, held in reserve, that freezes one or more
+shielded pools. From a pool's freeze height onward, no transaction may spend
+from, send to, or otherwise move value in that pool; spends, outputs and
+coinbase outputs are all prohibited. The pool's chain value pool balance, note
+commitment tree and nullifier set stay as they were.</p>
+<p>Every freeze height is undefined in this ZIP, so it changes nothing on any
+network. If a freeze is needed, a freeze announcement assigns the height.
+Operators can adopt it by configuration without installing new software, and
+later software releases include it. A freeze persists across network upgrades
+until a network upgrade explicitly ends it.</p>
+<p>The mechanism is intended for use only if attacks that compute discrete
+logarithms on the elliptic curves used by the Zcash shielded protocols become
+imminent. Such an attack allows arbitrary inflation or theft in every shielded
+pool. While a pool is frozen, its holders cannot use their funds.
+<em>Ironwood pool</em> notes are designed to be recoverable if a future network
+upgrade deploys the Recovery Protocol outlined in ZIP 2005. <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> Funds
+in a frozen <em>Sapling pool</em> or <em>Orchard pool</em> can only be used again if a network
+upgrade re-enables that pool's protocol, which may never be safe. Shielded
+transactions are only possible in pools that are not frozen, which reduces the
+privacy available to users for the duration of a freeze.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>The Zcash shielded protocols depend on the hardness of finding discrete
+logarithms on their curves: Jubjub and BLS12-381 for the Sapling protocol, and
+Pallas and Vesta for the Orchard protocol used by the <em>Orchard pool</em> and the
+<em>Ironwood pool</em>. As ZIP 2005 explains, an adversary able to compute a single
+discrete logarithm on one of these curves could cause arbitrary inflation or
+steal users' funds in the affected pools. <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005-2" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup></p>
+<p>Restricting deposits does not prevent this. ZIP 2006 <sup><a href="#user-content-fn-zip-2006" id="user-content-fnref-zip-2006" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> already makes
+the <em>Orchard pool</em> withdraw-only, and ZIP 219 <sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup>, if deployed in NU8 as
+proposed, will do the same for the <em>Sapling pool</em>. An adversary who can forge
+proofs or binding signatures can still withdraw value that was never deposited,
+until the pool's chain value pool balance reaches zero under ZIP 209.
+<sup><a href="#user-content-fn-zip-0209" id="user-content-fnref-zip-0209" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> The only protection is to stop the pool's protocol from being used
+at all.</p>
+<p>Node policy does not bind miners. Zebra 7.3.0 and Zakura added a
+<code>reject_shielded_pools</code> setting, which stops a node from relaying or mining
+transactions of the listed pools. <sup><a href="#user-content-fn-zebra-12756" id="user-content-fnref-zebra-12756" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> <sup><a href="#user-content-fn-zakura-2876" id="user-content-fnref-zakura-2876" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> A block that
+contains such a transaction is still valid. An adversary therefore needs only
+one miner that does not use the setting, or enough hashrate to mine one block
+themselves.</p>
+<p>There is a precedent. In June 2026, a soundness bug in the Orchard Action
+circuit was mitigated by a soft fork that prohibited Orchard Actions from a
+fixed height, until NU6.2 deployed a corrected circuit. <sup><a href="#user-content-fn-zip-0257" id="user-content-fnref-zip-0257" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> That soft
+fork was written and released under time pressure. Its first Mainnet height had
+to be re-attempted 60 blocks later, because some mining pools had not upgraded
+in time. It covered one pool only.</p>
+<p>This proposal prepares the same kind of soft fork in advance. It covers every
+freezable pool, keeps a freeze in effect across network upgrades, lets
+operators adopt a freeze without waiting for and installing new software, and
+says what to do if a freeze fails.</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<p>While a pool is frozen, users cannot make shielded transactions in it. If every
+freezable pool is frozen, no shielded transactions are possible, and users who
+transact at all do so transparently.</p>
+<p>A freeze announcement that leaves time before the freeze height can cause many
+users to move funds out of a pool at about the same time. Movements made under
+time pressure, and by users who do not normally move funds, are easier to link
+to each other and to their owners. The wallet migration procedures of
+ZIP 318 <sup><a href="#user-content-fn-zip-0318" id="user-content-fnref-zip-0318" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> were designed for gradual movement and give weaker
+protection when compressed into a short period.</p>
+<p>When no shielded pool can receive coinbase value (see
+[Coinbase and funding streams]), miners and funding stream recipients cannot
+spend their rewards at all until a network upgrade. If that upgrade relaxes the
+coinbase shielding requirement, their spending becomes transparent.</p>
+<p>This proposal introduces no new data on the block chain.</p>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>A freeze is binding: once the miners producing a majority of the hashrate
+enforce it, no block that violates it becomes part of the best chain.</li>
+<li>Each freezable pool can be frozen independently, and at its own height.</li>
+<li>The mechanism is dormant by default: with no freeze height assigned, it
+changes no behaviour on any network.</li>
+<li>Operators can adopt a freeze without a new software release, and only from an
+authenticated freeze announcement. Later releases include the freeze height.</li>
+<li>Full validators that do not adopt a freeze continue to follow the chain of
+the majority that enforces it. That is, a freeze is a soft fork.</li>
+<li>All full-validator implementations enforce exactly the same rule.</li>
+<li>A freeze that the majority of hashrate does not enforce can be retried.</li>
+<li>A freeze that has been enforced can be ended only by a network upgrade.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<ul>
+<li>This proposal does not decide whether, when, or by whom a freeze is called.</li>
+<li>It does not define how frozen funds are recovered or re-enabled. ZIP 2005
+outlines a Recovery Protocol for the <em>Ironwood pool</em>.</li>
+<li>It does not protect transparent funds. Those are protected separately by the
+post-quantum transparent protocol of ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>, which uses the
+Bonsai hash-based signature scheme of ZIP 274 <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup>; both are proposed
+for NU8 <sup><a href="#user-content-fn-zip-0280" id="user-content-fnref-zip-0280" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>. Funds in post-quantum transparent outputs do not depend
+on discrete logarithms. Funds in legacy transparent outputs are still spent
+with ECDSA signatures over secp256k1, and an adversary who can compute
+discrete logarithms on secp256k1 can steal those whose public keys have been
+revealed.</li>
+<li>It does not change the coinbase shielding requirement (see
+[Coinbase and funding streams]).</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<h2 id="freeze-parameters"><a class="hanchor" href="#freeze-parameters" aria-hidden="true" tabindex="-1">#</a>Freeze parameters</h2>
+<p>For each network and each freezable pool <math><mi>P</mi><mtext>,</mtext></math> FREEZE_HEIGHT(<math><mi>P</mi></math>) is a consensus
+parameter whose value is either <math><mi>⊥</mi></math> or a positive block height. This ZIP sets
+every FREEZE_HEIGHT(<math><mi>P</mi></math>) on every network to <math><mi>⊥</mi><mtext>.</mtext></math> A value other than <math><mi>⊥</mi></math>
+is assigned only by a freeze announcement, and is recorded in a deployment ZIP.</p>
+<p>FREEZE_CONFIRMATION_DEPTH is <math><mn>1000</mn></math> blocks.</p>
+<h2 id="consensus-rules-for-a-frozen-pool"><a class="hanchor" href="#consensus-rules-for-a-frozen-pool" aria-hidden="true" tabindex="-1">#</a>Consensus rules for a frozen pool</h2>
+<p>The following consensus rules apply, for each freezable pool <math><mi>P</mi></math> whose
+FREEZE_HEIGHT(<math><mi>P</mi></math>) is not <math><mi>⊥</mi><mtext>,</mtext></math> to every transaction in a block at a height
+greater than or equal to FREEZE_HEIGHT(<math><mi>P</mi></math>), regardless of the transaction's
+version, and including coinbase transactions:</p>
+<ul>
+<li>
+<p>If <math><mi>P</mi></math> is the <em>Sapling pool</em>: <math><mrow><mi>𝚗</mi><mi>𝚂</mi><mi>𝚙</mi><mi>𝚎</mi><mi>𝚗</mi><mi>𝚍</mi><mi>𝚜</mi><mi>𝚂</mi><mi>𝚊</mi><mi>𝚙</mi><mi>𝚕</mi><mi>𝚒</mi><mi>𝚗</mi><mi>𝚐</mi></mrow></math> MUST be <math><mn>0</mn></math> and
+<math><mrow><mi>𝚗</mi><mi>𝙾</mi><mi>𝚞</mi><mi>𝚝</mi><mi>𝚙</mi><mi>𝚞</mi><mi>𝚝</mi><mi>𝚜</mi><mi>𝚂</mi><mi>𝚊</mi><mi>𝚙</mi><mi>𝚕</mi><mi>𝚒</mi><mi>𝚗</mi><mi>𝚐</mi></mrow></math> MUST be <math><mn>0</mn><mtext>.</mtext></math></p>
+</li>
+<li>
+<p>If <math><mi>P</mi></math> is the <em>Orchard pool</em>: <math><mrow><mi>𝚗</mi><mi>𝙰</mi><mi>𝚌</mi><mi>𝚝</mi><mi>𝚒</mi><mi>𝚘</mi><mi>𝚗</mi><mi>𝚜</mi><mi>𝙾</mi><mi>𝚛</mi><mi>𝚌</mi><mi>𝚑</mi><mi>𝚊</mi><mi>𝚛</mi><mi>𝚍</mi></mrow></math> MUST be <math><mn>0</mn><mtext>.</mtext></math></p>
+</li>
+<li>
+<p>If <math><mi>P</mi></math> is the <em>Ironwood pool</em>: <math><mrow><mi>𝚗</mi><mi>𝙰</mi><mi>𝚌</mi><mi>𝚝</mi><mi>𝚒</mi><mi>𝚘</mi><mi>𝚗</mi><mi>𝚜</mi><mi>𝙸</mi><mi>𝚛</mi><mi>𝚘</mi><mi>𝚗</mi><mi>𝚠</mi><mi>𝚘</mi><mi>𝚘</mi><mi>𝚍</mi></mrow></math> MUST be <math><mn>0</mn><mtext>.</mtext></math></p>
+</li>
+<li>
+<p>If ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup> is deployed: in a version 7 transaction,
+<code>mValuePoolDeltas</code>, <code>mEffectBundles</code> and <code>mAuthBundles</code> MUST NOT contain an
+entry whose <code>bundleType</code> is that of <math><mi>P</mi></math> (<code>SaplingBundleId</code>, <code>OrchardBundleId</code>
+or <code>IronwoodBundleId</code> respectively), for any <code>bundleVariant</code>.</p>
+</li>
+</ul>
+<p>The counts are those defined for each transaction version in § 7.1
+‘Transaction Encoding and Consensus’ <sup><a href="#user-content-fn-protocol-txnencoding" id="user-content-fnref-protocol-txnencoding" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>, in ZIP 229
+<sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229-2" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> for version 6, and in ZIP 248 for version 7. They are zero when the
+corresponding fields or bundle are absent.</p>
+<p>These rules do not change the consensus branch ID, the transaction format, the
+minimum network protocol version, or any other consensus rule.</p>
+<p>Non-normative notes:</p>
+<ul>
+<li>No rule is given for the <em>Sprout pool</em>: it is already unusable, because
+version 4 transactions, the only ones able to contain JoinSplit descriptions,
+are invalid from NU7. <sup><a href="#user-content-fn-zip-2003" id="user-content-fnref-zip-2003" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup></li>
+<li>When these counts are zero, the transaction's balancing value for <math><mi>P</mi></math>
+(<math><msup><mi>𝗏</mi><mtext>𝑆𝑎𝑝𝑙𝑖𝑛𝑔𝑃𝑜𝑜𝑙𝐵𝑎𝑙𝑎𝑛𝑐𝑒</mtext></msup><mtext>,</mtext></math>
+<math><msup><mi>𝗏</mi><mtext>𝑂𝑟𝑐ℎ𝑎𝑟𝑑𝑃𝑜𝑜𝑙𝐵𝑎𝑙𝑎𝑛𝑐𝑒</mtext></msup></math> or
+<math><msup><mi>𝗏</mi><mtext>𝐼𝑟𝑜𝑛𝑤𝑜𝑜𝑑𝑃𝑜𝑜𝑙𝐵𝑎𝑙𝑎𝑛𝑐𝑒</mtext></msup></math>) is also zero under the existing
+rules of each transaction version. <sup><a href="#user-content-fn-protocol-saplingbalance" id="user-content-fnref-protocol-saplingbalance" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup>
+<sup><a href="#user-content-fn-protocol-orchardbalance" id="user-content-fnref-protocol-orchardbalance" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup></li>
+<li>A block that satisfies these rules is valid under the rules without them.
+Full validators that do not adopt a freeze therefore accept the chain of
+full validators that do.</li>
+<li>The rules imply the value rules of ZIP 2006 for the <em>Orchard pool</em> and of
+ZIP 219 for the <em>Sapling pool</em>. From FREEZE_HEIGHT(<math><mi>P</mi></math>), the chain value pool
+balance of <math><mi>P</mi></math> <sup><a href="#user-content-fn-protocol-chainvaluepoolbalances" id="user-content-fnref-protocol-chainvaluepoolbalances" data-footnote-ref="" aria-describedby="footnote-label">23</a></sup>, its note commitment tree,
+and its nullifier set remain constant, so ZIP 209 <sup><a href="#user-content-fn-zip-0209" id="user-content-fnref-zip-0209-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> continues to
+hold trivially.</li>
+</ul>
+<details>
+<summary>
+<h3 id="rationale-for-the-consensus-rules"><a class="hanchor" href="#rationale-for-the-consensus-rules" aria-hidden="true" tabindex="-1">#</a>Rationale for the consensus rules</h3>
+</summary>
+<p>Requiring the counts to be zero is enough for every bundle variant that exists
+today: a version 5 or 6 transaction cannot encode an empty bundle, and in a
+version 7 transaction an empty bundle of variant 0 must be omitted and a value
+pool delta of variant 0 needs a corresponding bundle. <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229-3" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-2" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>
+ZIP 248 defines the logical counts only for variant 0, so the version 7 rule
+covers any later variant of the same bundle type.</p>
+<p>Coinbase transactions are covered by the same rule, so that a coinbase
+transaction cannot create notes in a frozen pool.</p>
+</details>
+<h2 id="changes-to-the-protocol-specification"><a class="hanchor" href="#changes-to-the-protocol-specification" aria-hidden="true" tabindex="-1">#</a>Changes to the Protocol Specification</h2>
+<p>When a deployment ZIP first assigns a freeze height on any network, add the
+following to the list of rules in § 7.1.2 ‘Transaction Consensus Rules’
+<sup><a href="#user-content-fn-protocol-txnconsensus" id="user-content-fnref-protocol-txnconsensus" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup>, with no network upgrade qualifier:</p>
+<blockquote>
+<p>Let FREEZE_HEIGHT be as defined in ZIP NNN. For each of the <em>Sapling pool</em>,
+<em>Orchard pool</em> and <em>Ironwood pool</em> for which FREEZE_HEIGHT is defined on a
+network, at block heights greater than or equal to it:</p>
+<ul>
+<li>for the <em>Sapling pool</em>, <math><mrow><mi>𝚗</mi><mi>𝚂</mi><mi>𝚙</mi><mi>𝚎</mi><mi>𝚗</mi><mi>𝚍</mi><mi>𝚜</mi><mi>𝚂</mi><mi>𝚊</mi><mi>𝚙</mi><mi>𝚕</mi><mi>𝚒</mi><mi>𝚗</mi><mi>𝚐</mi></mrow></math> and
+<math><mrow><mi>𝚗</mi><mi>𝙾</mi><mi>𝚞</mi><mi>𝚝</mi><mi>𝚙</mi><mi>𝚞</mi><mi>𝚝</mi><mi>𝚜</mi><mi>𝚂</mi><mi>𝚊</mi><mi>𝚙</mi><mi>𝚕</mi><mi>𝚒</mi><mi>𝚗</mi><mi>𝚐</mi></mrow></math> MUST be <math><mn>0</mn><mtext>;</mtext></math></li>
+<li>for the <em>Orchard pool</em>, <math><mrow><mi>𝚗</mi><mi>𝙰</mi><mi>𝚌</mi><mi>𝚝</mi><mi>𝚒</mi><mi>𝚘</mi><mi>𝚗</mi><mi>𝚜</mi><mi>𝙾</mi><mi>𝚛</mi><mi>𝚌</mi><mi>𝚑</mi><mi>𝚊</mi><mi>𝚛</mi><mi>𝚍</mi></mrow></math> MUST be <math><mn>0</mn><mtext>;</mtext></math></li>
+<li>for the <em>Ironwood pool</em>, <math><mrow><mi>𝚗</mi><mi>𝙰</mi><mi>𝚌</mi><mi>𝚝</mi><mi>𝚒</mi><mi>𝚘</mi><mi>𝚗</mi><mi>𝚜</mi><mi>𝙸</mi><mi>𝚛</mi><mi>𝚘</mi><mi>𝚗</mi><mi>𝚠</mi><mi>𝚘</mi><mi>𝚘</mi><mi>𝚍</mi></mrow></math> MUST be <math><mn>0</mn><mtext>;</mtext></math></li>
+<li>in a version 7 transaction, no entry of <code>mValuePoolDeltas</code>,
+<code>mEffectBundles</code> or <code>mAuthBundles</code> has the <code>bundleType</code> of a pool for which
+this rule applies.</li>
+</ul>
+</blockquote>
+<p>Until then, the specification is unchanged.</p>
+<h2 id="persistence-across-network-upgrades"><a class="hanchor" href="#persistence-across-network-upgrades" aria-hidden="true" tabindex="-1">#</a>Persistence across network upgrades</h2>
+<p>The rules in [Consensus rules for a frozen pool] apply at every block height
+greater than or equal to FREEZE_HEIGHT(<math><mi>P</mi></math>). The activation of a network
+upgrade does not end or suspend them. A freeze of <math><mi>P</mi></math> ends only at the
+activation height of a network upgrade whose deployment ZIP names <math><mi>P</mi></math> and
+states that its freeze ends.</p>
+<p>The deployment ZIP of every network upgrade specified while any freeze height
+is assigned, or a freeze announcement is outstanding, MUST state for each frozen
+pool whether its freeze continues. A ZIP that defines a new transaction version,
+or a new variant of a freezable pool's bundle type, MUST define how the rules
+in [Consensus rules for a frozen pool] apply to it.</p>
+<p>Implementations MUST test that the rules still apply at a height after a later
+network upgrade activates.</p>
+<details>
+<summary>
+<h3 id="rationale-for-persistence-across-network-upgrades"><a class="hanchor" href="#rationale-for-persistence-across-network-upgrades" aria-hidden="true" tabindex="-1">#</a>Rationale for persistence across network upgrades</h3>
+</summary>
+<p>The specification of the ZIP 257 mitigation applies "until the activation of
+NU6.2", because NU6.2 was the planned upgrade that re-enabled Orchard. The
+emergency releases had no such bound; it was added with the releases that
+supported NU6.2. <sup><a href="#user-content-fn-zip-0257" id="user-content-fnref-zip-0257-2" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> A freeze under this proposal has no such upgrade
+when it is called, and a network upgrade scheduled for other reasons, such as
+NU8, must not end it by accident.</p>
+<p>A Recovery Protocol that reuses <code>IronwoodBundleId</code> will need its network
+upgrade to amend the version 7 rule.</p>
+</details>
+<h2 id="effective-freeze-heights"><a class="hanchor" href="#effective-freeze-heights" aria-hidden="true" tabindex="-1">#</a>Effective freeze heights</h2>
+<p>A full validator applies [Consensus rules for a frozen pool] with
+FREEZE_HEIGHT(<math><mi>P</mi></math>) replaced by its effective freeze height for <math><mi>P</mi><mtext>,</mtext></math> which it
+determines at startup for the network it follows:</p>
+<ul>
+<li>If its software release has a built-in freeze height for <math><mi>P</mi><mtext>,</mtext></math> the effective
+freeze height is the built-in freeze height.</li>
+<li>Otherwise, if the operator configured a freeze height for <math><mi>P</mi><mtext>,</mtext></math> the effective
+freeze height is the configured freeze height.</li>
+<li>Otherwise, the effective freeze height is <math><mi>⊥</mi><mtext>.</mtext></math></li>
+</ul>
+<p>A full validator MUST allow its operator to configure a freeze height for each
+freezable pool, on Mainnet and on Testnet. A change of configuration takes
+effect when the full validator next starts.</p>
+<p>If the operator configures a freeze height for <math><mi>P</mi></math> that differs from a built-in
+freeze height for <math><mi>P</mi><mtext>,</mtext></math> the full validator MUST refuse to start. A configured
+freeze height equal to the built-in freeze height is permitted. A release
+published after a freeze height has been moved or withdrawn (see
+[Freeze announcements]) SHOULD also refuse to start with that superseded height
+configured.</p>
+<p>A software release MUST NOT include a built-in freeze height until the freeze
+it assigns has been enforced. A software release MUST NOT include a checkpoint
+at or above an announced freeze height until that freeze has been enforced.</p>
+<details>
+<summary>
+<h3 id="rationale-for-effective-freeze-heights"><a class="hanchor" href="#rationale-for-effective-freeze-heights" aria-hidden="true" tabindex="-1">#</a>Rationale for effective freeze heights</h3>
+</summary>
+<p>Configured freeze heights let a freeze take effect without the time needed to
+build, publish and install a release. Built-in freeze heights make the freeze
+independent of configuration once it has happened, so that nodes installed
+later, and operators who never configured it, enforce it too.</p>
+<p>A built-in freeze height cannot be changed by configuration, so a release only
+includes one after the freeze has been enforced. This avoids fixing a height
+that a later freeze announcement moves or replaces. Refusing to start on a
+conflict stops an outdated or mistaken configuration from silently applying a
+different rule from the rest of the network. Full validators do not apply
+transaction rules to blocks verified against checkpoints, so checkpoints wait
+for the freeze to be enforced too.</p>
+</details>
+<h2 id="requirements-for-full-validators"><a class="hanchor" href="#requirements-for-full-validators" aria-hidden="true" tabindex="-1">#</a>Requirements for full validators</h2>
+<h3 id="mempool-and-block-templates"><a class="hanchor" href="#mempool-and-block-templates" aria-hidden="true" tabindex="-1">#</a>Mempool and block templates</h3>
+<p>A full validator MUST NOT include, in a block template for a height greater
+than or equal to its effective freeze height for <math><mi>P</mi><mtext>,</mtext></math> a transaction that
+violates [Consensus rules for a frozen pool]. Because the rules depend on the
+height, a full validator SHOULD re-verify the transactions in its mempool when
+the next block height reaches an effective freeze height, as it does when the
+next block height reaches a network upgrade activation height.</p>
+<p>A block template for such a height MUST NOT have a coinbase transaction that
+pays into <math><mi>P</mi><mtext>.</mtext></math> If the miner address has no receiver outside the frozen pools
+that a coinbase transaction can pay, block template software MUST NOT create a
+block template for that address. It SHOULD warn at startup when an effective
+freeze height would leave the configured miner address without such a
+receiver.</p>
+<p>Adopting a freeze does not by itself change mempool policy before the
+effective freeze height. Whether a full validator refuses a freezable pool's
+transactions before then is a matter of node policy, such as Zebra's and
+Zakura's <code>reject_shielded_pools</code> setting.</p>
+<h3 id="peer-handling"><a class="hanchor" href="#peer-handling" aria-hidden="true" tabindex="-1">#</a>Peer handling</h3>
+<p>Full validators that do not adopt a freeze will relay transactions, and may
+relay blocks, that violate it. A full validator SHOULD NOT treat a peer as
+misbehaving because it relayed a transaction or block whose only fault is a
+violation of [Consensus rules for a frozen pool]. It MUST still reject such a
+block.</p>
+<h3 id="startup-checks"><a class="hanchor" href="#startup-checks" aria-hidden="true" tabindex="-1">#</a>Startup checks</h3>
+<p>When a full validator starts with an effective freeze height for <math><mi>P</mi></math> that is
+less than or equal to the height of its best chain tip, it MUST check whether
+any block in its best chain at or above that height violates
+[Consensus rules for a frozen pool]. It MAY instead record the effective freeze
+heights under which its stored chain was validated, and check only when they
+change. If it finds a violating block, it MUST NOT extend that chain, and SHOULD
+refuse to start and report the first violating block.</p>
+<p>A full validator cannot reorganise away from a violating block that is deeper
+than its own reorganisation limit. Its operator then needs to synchronize the
+chain again from a height before the violating block. If the freeze was not
+enforced, see [Failed freezes].</p>
+<details>
+<summary>
+<h3 id="rationale-for-startup-checks"><a class="hanchor" href="#rationale-for-startup-checks" aria-hidden="true" tabindex="-1">#</a>Rationale for startup checks</h3>
+</summary>
+<p>An operator might configure a freeze height after it has been reached, for
+example after the node was offline. Without this check, the node would keep
+following a chain that already violates the freeze while appearing to enforce
+it.</p>
+</details>
+<h3 id="reporting"><a class="hanchor" href="#reporting" aria-hidden="true" tabindex="-1">#</a>Reporting</h3>
+<p>A full validator SHOULD report, through its RPC interface, its effective freeze
+height for each freezable pool, and whether each is built-in or configured, so
+that operators and mining pools can confirm their own configuration.</p>
+<h2 id="freeze-announcements"><a class="hanchor" href="#freeze-announcements" aria-hidden="true" tabindex="-1">#</a>Freeze announcements</h2>
+<p>A freeze is called by a freeze announcement, which assigns FREEZE_HEIGHT(<math><mi>P</mi></math>)
+for one or more freezable pools on one network. This proposal does not specify
+who decides to publish one.</p>
+<p>A freeze announcement MUST state:</p>
+<ul>
+<li>the network, and the freezable pools and freeze heights it assigns;</li>
+<li>the full-validator software releases that support configured freeze heights;</li>
+<li>whether the freeze leaves coinbase outputs unspendable (see
+[Coinbase and funding streams]).</li>
+</ul>
+<p>A freeze announcement SHOULD also state:</p>
+<ul>
+<li>whether the time before the freeze height is intended as a period in which
+users can move funds out of the pools concerned, and the mempool policy that
+operators are asked to apply until then;</li>
+<li>the network upgrade planned to make coinbase outputs spendable again, if the
+freeze leaves them unspendable;</li>
+<li>the end-of-support halt heights of supported full-validator releases, if any
+fall before FREEZE_HEIGHT(<math><mi>P</mi></math>) + FREEZE_CONFIRMATION_DEPTH.</li>
+</ul>
+<p>A freeze announcement MUST NOT assign a freeze height for <math><mi>P</mi></math> at which an active
+funding stream recipient is paid by an output in <math><mi>P</mi><mtext>.</mtext></math> Such a freeze would make
+every coinbase transaction invalid. <sup><a href="#user-content-fn-zip-0207" id="user-content-fnref-zip-0207" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup></p>
+<p>Operators SHOULD NOT configure a freeze height from a freeze announcement that
+they cannot authenticate. The means of authenticating a freeze announcement is
+not yet specified (see [Open issues]).</p>
+<p>A later freeze announcement MAY move or withdraw a freeze height that has not
+yet been reached. It MUST NOT move or withdraw a freeze height whose freeze has
+been enforced; only a network upgrade can end such a freeze. An announcement
+that moves or withdraws a height SHOULD state the consequences for operators
+who do not update their configuration:</p>
+<ul>
+<li>If the height moves later, or is withdrawn, their nodes enforce the freeze
+earlier than the rest of the network. If a block in the interval contains a
+transaction in the pool, those nodes reject it. Nodes and miners with the
+same configuration then follow each other on a minority chain, where
+services face double-spends; for a withdrawn height this exposure does not
+end.</li>
+<li>If the height moves earlier, their nodes enforce the freeze later than the
+rest of the network, and miners among them lose blocks that contain
+transactions in the pool in the interval. If they hold the majority of
+hashrate, the freeze fails (see [Failed freezes]).</li>
+</ul>
+<h3 id="failed-freezes"><a class="hanchor" href="#failed-freezes" aria-hidden="true" tabindex="-1">#</a>Failed freezes</h3>
+<p>If FREEZE_HEIGHT(<math><mi>P</mi></math>) is reached but the freeze of <math><mi>P</mi></math> is not enforced, a later
+freeze announcement MAY assign a later freeze height for <math><mi>P</mi></math> in its place.
+Operators of full validators that adopted the failed height need to configure
+the new height and restart. Their full validators then reorganise onto the
+majority chain if it diverged within their reorganisation limit, and otherwise
+need to synchronize the chain again.</p>
+<details>
+<summary>
+<h3 id="rationale-for-freeze-announcements"><a class="hanchor" href="#rationale-for-freeze-announcements" aria-hidden="true" tabindex="-1">#</a>Rationale for freeze announcements</h3>
+</summary>
+<p>A configured freeze height is not authenticated by a software release in the
+way a built-in height is. Without an authenticated announcement, anyone could
+persuade some operators to configure a height, and then split those operators
+off the network by getting a single transaction in the pool mined. Whoever
+holds the means of authentication effectively decides whether a freeze can be
+called, which is why it is left open here.</p>
+<p>A freeze protects a pool only if the miners producing a majority of the
+hashrate enforce it. If only a minority enforces it, the enforcing nodes reject
+the majority's chain as soon as it contains a transaction in the frozen pool.
+ZIP 219 lists the mining pools that currently shield coinbase value
+<sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219-2" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup>; they should be contacted before any freeze height. The ZIP 257
+mitigation shows that heights sometimes have to be retried: its first Mainnet
+height was re-attempted 60 blocks later, after some mining pools failed to
+upgrade in time. <sup><a href="#user-content-fn-zip-0257" id="user-content-fnref-zip-0257-3" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup></p>
+<p>A freeze does not undo inflation or theft that happened before the freeze
+height. Value withdrawn from a pool before then is bounded by ZIP 209, since
+the pool's balance cannot go below zero. Counterfeit notes that remain inside a
+frozen <em>Ironwood pool</em> cannot be told apart from honest notes by the Recovery
+Protocol outlined in ZIP 2005, so that protocol needs to bound total recoveries
+by the pool's chain value pool balance. The time between a freeze announcement
+and the freeze height is a window in which an adversary with a working attack
+can still act. Applying the <code>reject_shielded_pools</code> policy at miners during
+that window reduces, but does not remove, this exposure.</p>
+<p>Stating whether the lead time is an exit period ties the decision about exits
+to the decision about the freeze. Funds left in a frozen <em>Sapling pool</em> or
+<em>Orchard pool</em> are at risk of permanent loss, so holders may need time to move
+them, for example into the <em>Ironwood pool</em> or, once ZIP 273 is deployed, into
+post-quantum transparent outputs. Keeping the pool open for longer also gives an
+adversary longer to use it.</p>
+</details>
+<h2 id="coinbase-and-funding-streams"><a class="hanchor" href="#coinbase-and-funding-streams" aria-hidden="true" tabindex="-1">#</a>Coinbase and funding streams</h2>
+<p>A transaction with one or more transparent inputs from coinbase transactions
+MUST have no transparent outputs. <sup><a href="#user-content-fn-protocol-txnconsensus" id="user-content-fnref-protocol-txnconsensus-2" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup> This applies on
+Mainnet and Testnet; only test networks configured otherwise can disable it.
+For version 7 transactions, post-quantum transparent outputs count as
+transparent outputs for this rule. <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-3" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup> Miner rewards, transparent
+funding stream outputs and lockbox disbursement outputs <sup><a href="#user-content-fn-zip-0271" id="user-content-fnref-zip-0271" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup> can
+therefore only be spent by moving their value into a shielded pool, and only
+into one that accepts deposits:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Height range</th><th>Pools that accept deposits</th></tr></thead><tbody><tr><td>NU6.3 to before NU8</td><td><em>Sapling pool</em>, <em>Ironwood pool</em></td></tr><tr><td>NU8 onward, if ZIP 219 is deployed</td><td><em>Ironwood pool</em></td></tr></tbody></table>
+<p>The <em>Orchard pool</em> has not accepted deposits since NU6.3 <sup><a href="#user-content-fn-zip-2006" id="user-content-fnref-zip-2006-2" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup>, and the
+<em>Sprout pool</em> has not accepted them since Canopy. <sup><a href="#user-content-fn-zip-0211" id="user-content-fnref-zip-0211" data-footnote-ref="" aria-describedby="footnote-label">27</a></sup> Coinbase
+transactions can also pay shielded outputs directly, under the same
+restrictions. <sup><a href="#user-content-fn-zip-0213" id="user-content-fnref-zip-0213" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup></p>
+<p>Coinbase outputs are therefore unspendable at every height at which each pool
+that accepts deposits is frozen: whenever both the <em>Sapling pool</em> and the
+<em>Ironwood pool</em> are frozen, and, from NU8 activation if ZIP 219 is deployed,
+whenever the <em>Ironwood pool</em> is frozen, including by a freeze that began
+earlier. Those outputs remain unspendable until a network upgrade ends the
+freeze or relaxes the coinbase shielding requirement. The deferred development
+fund lockbox balance, and lockbox deposits in version 7 coinbase transactions,
+are not outputs and are not affected.</p>
+<p>Where the threat allows, a freeze that leaves a pool open for coinbase
+shielding is preferable.</p>
+<details>
+<summary>
+<h3 id="rationale-for-coinbase-and-funding-streams"><a class="hanchor" href="#rationale-for-coinbase-and-funding-streams" aria-hidden="true" tabindex="-1">#</a>Rationale for coinbase and funding streams</h3>
+</summary>
+<p>The ZIP 257 mitigation did not have this problem: it froze only the <em>Orchard
+pool</em>, so miners could continue to shield coinbase value into the <em>Sapling
+pool</em>, and the freeze lasted 1,174 blocks.</p>
+<p>Allowing coinbase value to be shielded into a frozen <em>Ironwood pool</em> would not
+help, because the resulting notes could not be spent until the freeze ended.</p>
+<p>Relaxing the coinbase shielding requirement is a hard fork, so it cannot be part
+of a soft fork, and is left to the network upgrade that follows a freeze. A
+freeze asks miners to enforce a rule that may lock their income until that
+upgrade, so planning it in advance matters for the freeze to be enforced at all.</p>
+</details>
+<h2 id="requirements-for-wallets"><a class="hanchor" href="#requirements-for-wallets" aria-hidden="true" tabindex="-1">#</a>Requirements for wallets</h2>
+<p>From an effective freeze height, wallets SHOULD NOT create transactions that
+violate [Consensus rules for a frozen pool], SHOULD NOT offer a frozen pool as
+a destination, and SHOULD show funds in a frozen pool as frozen rather than as
+spendable. Transactions with a component in a frozen pool that were created
+before the freeze height and have not been mined can no longer be mined, and
+wallets SHOULD NOT show them as pending.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
+<p>The following alternatives were considered:</p>
+<ul>
+<li><strong>Mempool policy only.</strong> Zebra 7.3.0 and Zakura already provide this, and it
+helps when miners cooperate, but it does not make a violating block invalid.
+See [Motivation].</li>
+<li><strong>Node-local block rejection with no shared height.</strong> Each node rejects blocks
+with transactions in a pool from the time its operator enables an option.
+Nodes enforcing from different times would disagree about the same blocks
+during the rollout, and could split from each other. A shared freeze height
+avoids this.</li>
+<li><strong>Built-in freeze heights only.</strong> As with ZIP 257, a freeze is called by
+releasing software with a built-in height. This is simpler, and a software
+release authenticates the height. But each release takes time to build,
+publish and install, and the saving from configured freeze heights is
+largest where operators upgrade infrequently. This proposal uses both:
+configured freeze heights to act quickly, and built-in freeze heights for
+permanence.</li>
+<li><strong>A deposit-only freeze.</strong> A pool would accept deposits but no spends, so
+that holders of non-recoverable pools could still move into the <em>Ironwood
+pool</em>. With a working discrete-logarithm attack, a forged binding signature
+can create notes worth more than was deposited. In the <em>Ironwood pool</em>, such
+notes could not be told apart by the Recovery Protocol of ZIP 2005.</li>
+<li><strong>A network upgrade.</strong> A network upgrade needs a new consensus branch ID, a
+minimum protocol version, and normally months of lead time. <sup><a href="#user-content-fn-zip-0200" id="user-content-fnref-zip-0200-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup> A
+freeze needs none of these, because it only restricts the set of valid
+transactions.</li>
+</ul>
+<h1 id="deployment"><a class="hanchor" href="#deployment" aria-hidden="true" tabindex="-1">#</a>Deployment</h1>
+<p>This proposal assigns no freeze heights. If a freeze is called, a deployment
+ZIP, as ZIP 257 was for the Orchard mitigation, records the freeze
+announcement and the freeze heights for each network.</p>
+<p>Support for configured freeze heights is expected to ship in regular releases
+of Zebra and of Zakura, a full validator derived from Zebra, well before any
+freeze is needed. ZIP 258 anticipated that zcashd would not implement NU6.3.
+<sup><a href="#user-content-fn-zip-0258" id="user-content-fnref-zip-0258" data-footnote-ref="" aria-describedby="footnote-label">29</a></sup> Implementers are expected to rehearse a freeze with both
+implementations on a shared test network, with the coinbase shielding
+requirement enforced, before any freeze is called.</p>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
+<ul>
+<li>Zebra: TBD.</li>
+<li>Zakura: TBD.</li>
+</ul>
+<h1 id="open-issues"><a class="hanchor" href="#open-issues" aria-hidden="true" tabindex="-1">#</a>Open issues</h1>
+<ul>
+<li><strong>Authentication of freeze announcements.</strong> Which keys sign a freeze
+announcement, where it is published, and how operators verify it. Whoever
+holds those keys effectively decides whether a freeze can be called, so this
+may belong in a companion Process ZIP. This must be resolved before this ZIP
+can be Proposed.</li>
+<li><strong>Minimum lead time.</strong> The smallest number of blocks between a freeze
+announcement and a freeze height that gives mining pools time to adopt it,
+given the ZIP 257 experience.</li>
+<li><strong>FREEZE_CONFIRMATION_DEPTH.</strong> Whether <math><mn>1000</mn></math> blocks is the right depth for a
+freeze to count as enforced. It matches Zebra's reorganisation limit.</li>
+<li><strong>End-of-support halts.</strong> Zebra releases halt on Mainnet a fixed time after
+they are published. Whether Zakura has a similar halt, and how such halts
+interact with freeze heights.</li>
+<li><strong>Relief upgrade.</strong> Whether a network upgrade that makes coinbase outputs
+spendable during a freeze should be prepared in advance.</li>
+<li><strong>Configuration names.</strong> The configuration keys and RPC fields should be the
+same in Zebra and Zakura, as they are for <code>reject_shielded_pools</code>. They are
+implementation details, and are not specified here.</li>
+</ul>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0200">
+<p><a href="/zip/200/">ZIP 200: Network Upgrade Mechanism</a> <a href="#user-content-fnref-zip-0200" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0200-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-protocol">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf">Zcash Protocol Specification, Version 2026.9.1 or later</a> <a href="#user-content-fnref-protocol" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-networks">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#networks">Zcash Protocol Specification, Version 2026.9.1. Section 3.12: Mainnet and Testnet</a> <a href="#user-content-fnref-protocol-networks" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-blockchain">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#blockchain">Zcash Protocol Specification, Version 2026.9.1. Section 3.3: The Block Chain</a> <a href="#user-content-fnref-protocol-blockchain" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0229">
+<p><a href="/zip/229/">ZIP 229: Version 6 Transaction Format</a> <a href="#user-content-fnref-zip-0229" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0229-2" data-footnote-backref="" aria-label="Back to reference 6-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0229-3" data-footnote-backref="" aria-label="Back to reference 6-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-2005">
+<p><a href="/zip/2005/">ZIP 2005: Ironwood Quantum Recoverability</a> <a href="#user-content-fnref-zip-2005" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-2005-2" data-footnote-backref="" aria-label="Back to reference 7-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-2006">
+<p><a href="/zip/2006/">ZIP 2006: Restricting Transfers into the Orchard Pool</a> <a href="#user-content-fnref-zip-2006" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-2006-2" data-footnote-backref="" aria-label="Back to reference 8-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0219">
+<p><a href="/zip/219/">ZIP 219: Disabling Addition of New Value to the Sapling Chain Value Pool</a> <a href="#user-content-fnref-zip-0219" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0219-2" data-footnote-backref="" aria-label="Back to reference 9-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0209">
+<p><a href="/zip/209/">ZIP 209: Prohibit Out-of-Range Chain Value Pool Balances</a> <a href="#user-content-fnref-zip-0209" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0209-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zebra-12756">
+<p><a href="https://github.com/ZcashFoundation/zebra/pull/12756">Zebra pull request 12756: Add a setting to refuse chosen shielded pools</a> <a href="#user-content-fnref-zebra-12756" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zakura-2876">
+<p><a href="https://github.com/zakura-core/zakura/pull/2876">Zakura pull request 2876: Add reject_shielded_pools policy setting</a> <a href="#user-content-fnref-zakura-2876" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0257">
+<p><a href="/zip/257/">ZIP 257: Deployment of the Orchard Temporary Vulnerability Mitigation and NU6.2 Network Upgrade</a> <a href="#user-content-fnref-zip-0257" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0257-2" data-footnote-backref="" aria-label="Back to reference 13-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0257-3" data-footnote-backref="" aria-label="Back to reference 13-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0318">
+<p><a href="/zip/318/">ZIP 318: Orchard to Ironwood Migration</a> <a href="#user-content-fnref-zip-0318" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0273">
+<p><a href="/zip/273/">ZIP 273: Post-Quantum Transparent Protocol</a> <a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0274">
+<p><a href="/zip/274/">ZIP 274: Bonsai: A Post-Quantum Transparent Signature Scheme</a> <a href="#user-content-fnref-zip-0274" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0280">
+<p><a href="/zip/280/">ZIP 280: Deployment of the NU8 Network Upgrade</a> <a href="#user-content-fnref-zip-0280" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 18-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 18-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-txnencoding">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#txnencoding">Zcash Protocol Specification, Version 2026.9.1. Section 7.1: Transaction Encoding and Consensus</a> <a href="#user-content-fnref-protocol-txnencoding" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2003">
+<p><a href="/zip/2003/">ZIP 2003: Disallow version 4 transactions</a> <a href="#user-content-fnref-zip-2003" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-saplingbalance">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#saplingbalance">Zcash Protocol Specification, Version 2026.9.1. Section 4.13: Balance and Binding Signature (Sapling)</a> <a href="#user-content-fnref-protocol-saplingbalance" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-orchardbalance">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#orchardbalance">Zcash Protocol Specification, Version 2026.9.1. Section 4.14: Balance and Binding Signature (Orchard)</a> <a href="#user-content-fnref-protocol-orchardbalance" data-footnote-backref="" aria-label="Back to reference 22" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-chainvaluepoolbalances">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#chainvaluepoolbalances">Zcash Protocol Specification, Version 2026.9.1. Section 4.17: Chain Value Pool Balances</a> <a href="#user-content-fnref-protocol-chainvaluepoolbalances" data-footnote-backref="" aria-label="Back to reference 23" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-txnconsensus">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#txnconsensus">Zcash Protocol Specification, Version 2026.9.1. Section 7.1.2: Transaction Consensus Rules</a> <a href="#user-content-fnref-protocol-txnconsensus" data-footnote-backref="" aria-label="Back to reference 24" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-protocol-txnconsensus-2" data-footnote-backref="" aria-label="Back to reference 24-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0207">
+<p><a href="/zip/207/">ZIP 207: Funding Streams</a> <a href="#user-content-fnref-zip-0207" data-footnote-backref="" aria-label="Back to reference 25" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0271">
+<p><a href="/zip/271/">ZIP 271: Dev Fund Extension and One-Time Disbursement</a> <a href="#user-content-fnref-zip-0271" data-footnote-backref="" aria-label="Back to reference 26" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0211">
+<p><a href="/zip/211/">ZIP 211: Disabling Addition of New Value to the Sprout Chain Value Pool</a> <a href="#user-content-fnref-zip-0211" data-footnote-backref="" aria-label="Back to reference 27" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0213">
+<p><a href="/zip/213/">ZIP 213: Shielded Coinbase</a> <a href="#user-content-fnref-zip-0213" data-footnote-backref="" aria-label="Back to reference 28" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0258">
+<p><a href="/zip/258/">ZIP 258: Deployment of the NU6.3 Network Upgrade</a> <a href="#user-content-fnref-zip-0258" data-footnote-backref="" aria-label="Back to reference 29" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
