@@ -1,14 +1,14 @@
 # ZIPs Explorer — Requirements
 
-An unofficial web frontend for the [zcash/zips](https://github.com/zcash/zips) repository.
+A web frontend for the [zcash/zips](https://github.com/zcash/zips) repository.
 
 ## Problem
 
-Existing ZIP frontends are plain renderers: zips.z.cash is a raw index, zips.tools is a commit-pinned snapshot reader, bips.dev proves the clean-reader model for Bitcoin but has no meta layer. Nothing shows the *life* of a proposal: open PRs, implementation status, network-upgrade context, or cross-references.
+Existing ZIP frontends are not reader-friendly, and they usually don't go as far as rendering 'proposed' ZIPs in PRs. This makes rendering external zips and sharing much harder than it should be. 
 
 ## Solution
 
-A fast, reader-first site that renders all ZIPs **and** adds a meta layer: PRs as browsable proposals, a ZIP × implementation matrix, network-upgrade timelines, and curated cross-links (related ZIPs, protocol spec sections, analogous BIPs). Clearly unofficial; always links to the canonical repo and pins the upstream commit.
+A fast, reader-first site that renders all ZIPs **and** adds a meta layer: browsable PRs, network-upgrade timelines, and curated cross-links (related ZIPs, protocol spec sections, analogous BIPs).
 
 ## Goals
 
@@ -19,7 +19,7 @@ A fast, reader-first site that renders all ZIPs **and** adds a meta layer: PRs a
 
 ## Non-Goals
 
-- Official status or any governance role; no ZIP submission/editing flows
+- Any governance role; no ZIP submission/editing flows
 - Per-request SSR of content that changes at merge cadence
 - Live GitHub API calls per visitor
 - Mirroring comments/discussions; user accounts
@@ -36,7 +36,7 @@ A fast, reader-first site that renders all ZIPs **and** adds a meta layer: PRs a
 8. **Cross-references** — related ZIPs, protocol spec sections, analogous BIPs (curated).
 9. **Search** — full-text, client-side over all rendered content.
 10. **JSON endpoints** — machine-readable ZIP metadata (à la zips.tools' agent guide).
-11. **Provenance** — every page shows the pinned upstream commit and timestamp, plus an "unofficial" disclaimer.
+11. **Provenance** — every page shows the pinned upstream commit and timestamp.
 
 ## Data & Sync
 
