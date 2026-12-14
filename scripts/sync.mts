@@ -43,7 +43,8 @@ const commitShort = commit.slice(0, 10);
 const syncedAt = new Date().toISOString();
 console.log(`sync: upstream ${REPO} @ ${commitShort}`);
 interface UpgradesFile {
-    upgrades?: Array<{ id: string; zips?: number[] }>;
+    networks?: unknown[];
+    upgrades?: Array<{ id: string; zips?: number[]; activations?: Record<string, { height?: number; date?: unknown }> }>;
 }
 interface ImplementationsFile {
     implementations?: Array<{ name: string; zips?: number[] }>;
@@ -910,7 +911,12 @@ async function main(): Promise<void> {
     fs.writeFileSync(path.join(PUBLIC_API, "prs.json"), JSON.stringify({ ...meta, error: prError, prs }));
     fs.writeFileSync(path.join(PUBLIC_API, "external.json"), JSON.stringify(externalDoc));
     fs.writeFileSync(path.join(PUBLIC_API, "meta.json"), JSON.stringify(meta));
-    fs.writeFileSync(path.join(PUBLIC_API, "upgrades.json"), JSON.stringify({ ...meta, upgrades: upgradesYaml.upgrades ?? [] }));
+    fs.writeFileSync(path.join(PUBLIC_API, "upgrades.json"), JSON.stringify({
+        ...meta,
+        networks: upgradesYaml.networks ?? [],
+        // `mainnet` and `testnet` are the activation dates: the API has had these two fields from the start
+        upgrades: (upgradesYaml.upgrades ?? []).map((u) => ({ ...u, mainnet: u.activations?.mainnet?.date, testnet: u.activations?.testnet?.date })),
+    }));
     console.log("sync: wrote content/ + public/api/ snapshots");
 }
 main().catch((e) => {

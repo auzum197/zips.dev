@@ -70,6 +70,10 @@ export function makeUpgrade(overrides: Partial<Upgrade> = {}): Upgrade {
         code: "nu6",
         mainnet: "2025-06-26",
         testnet: "2025-04-24",
+        activations: {
+            mainnet: { height: 2726400, date: "2025-06-26" },
+            testnet: { height: 2976000, date: "2025-04-24" },
+        },
         status: "final",
         summary: "Introduces a non-direct funding mechanism for the Zcash Community Grants lockbox and revises development-fund disbursement.",
         zips: [200, 1015],
