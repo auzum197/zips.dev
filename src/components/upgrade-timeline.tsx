@@ -6,17 +6,6 @@ import { cn } from "@/lib/utils";
 import { activationsOn, estimate, useBlockDates, useChain } from "@/lib/use-chain";
 import type { Network, Upgrade } from "@/lib/types";
 
-/* The upgrades of one network, newest first, on a rail. A row has the date,
-   the name, the activation height and the ZIPs. The "now" row is at the tip
-   of the chain: the upgrades above it are not active yet.
-
-   The tip and the activation heights come from the network in the browser
-   (src/lib/chain.ts) and refresh while the page is open. Before the first
-   answer the page shows the heights and dates of data/upgrades.yaml: an
-   activation with a date is in the past. When the network gives no answer
-   the page says so and has no "now" row: it does not know where the tip is. */
-
-/** A ZIP of an upgrade: where its number links to. */
 export type ZipLink = {
     label: string;
     href: string | null;
@@ -33,7 +22,6 @@ const GRID = "grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-4 sm:grid-cols-[3rem_
 const num = (n: number) => n.toLocaleString("en-US");
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-/** The activation of each upgrade on one network, oldest first. */
 function useActivations(upgrades: Upgrade[], network: Network, chain: ReturnType<typeof useChain>["chain"], now: number | null): Row[] {
     const base = activationsOn(upgrades, network, chain);
     const blockDates = useBlockDates(network, base.filter((r) => r.active && !r.date && r.height !== undefined).map((r) => r.height!));
@@ -43,7 +31,6 @@ function useActivations(upgrades: Upgrade[], network: Network, chain: ReturnType
 export default function UpgradeTimeline({ upgrades, networks, zips, }: {
     upgrades: Upgrade[];
     networks: Network[];
-    /** Links of the included ZIPs, by upgrade id. */
     zips: Record<string, ZipLink[]>;
 }) {
     const t = useTranslations("Upgrades");
@@ -51,10 +38,8 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
     const [now, setNow] = useState<number | null>(null);
     const network = networks.find((n) => n.id === netId) ?? networks[0];
     const { chain, loading, failed } = useChain(network);
-    // With no height the page does not know where the tip is: no "now" row, no current upgrade.
     const located = Boolean(chain) || loading;
 
-    // The network of the address (?network=testnet), and the clock of the reader.
     useEffect(() => {
         const asked = new URLSearchParams(window.location.search).get("network");
         if (asked && networks.some((n) => n.id === asked))
@@ -65,8 +50,6 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
         if (chain)
             setNow(Date.now());
     }, [chain]);
-    // The line under the active tab. It takes its place with no motion, then
-    // slides when the reader changes the tab.
     const tablist = useRef<HTMLDivElement>(null);
     const line = useRef<HTMLSpanElement>(null);
     useLayoutEffect(() => {
@@ -82,10 +65,8 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
             el.style.opacity = "1";
         };
         place();
-        // a resize or a late font moves the tabs: the line follows with no motion
         let first = true;
         const ro = new ResizeObserver(() => {
-            // the observer reports once when it starts: that is not a resize
             if (first) {
                 first = false;
                 return;
@@ -110,7 +91,6 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
 
     const rows: Row[] = useActivations(upgrades, network, chain, now).reverse();
 
-    // Group by year. A row with no date stays with the year above it.
     const today = now !== null ? dayOf(now) : undefined;
     const firstActive = rows.findIndex((r) => r.active);
     type Item = Row | "now";
@@ -129,7 +109,6 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
             push(today?.slice(0, 4), "now");
         push(row.date?.slice(0, 4), row);
     });
-    // Rows with no date at the top go with the first year below them.
     if (groups.length > 1 && groups[0].year === "")
         groups.splice(0, 2, { year: groups[1].year, items: [...groups[0].items, ...groups[1].items] });
     const lastRow = rows[rows.length - 1];
@@ -137,11 +116,9 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
     return (<div className="mt-6 max-w-[68rem]">
       {networks.length > 1 && (<div ref={tablist} role="tablist" aria-label={t("network")} className="relative mb-8 flex gap-5 border-b border-border-subtle">
           {networks.map((n) => (<button key={n.id} type="button" role="tab" aria-selected={n.id === network.id} data-label={n.name} onClick={() => select(n.id)} className={cn(
-                // the hidden bold copy of the label keeps the width of the tab when its weight changes
                 "cursor-pointer pb-2 text-[0.9375rem] outline-none transition-colors duration-150 after:invisible after:block after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-label)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", n.id === network.id ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground")}>
               {n.name}
             </button>))}
-          {/* the line of the active tab: 1px wide, moved and stretched to the tab */}
           <span ref={line} aria-hidden className="pointer-events-none absolute -bottom-px left-0 h-0.5 w-px origin-left bg-foreground opacity-0"/>
         </div>)}
       <div role="tabpanel" aria-label={network.name}>
@@ -172,7 +149,6 @@ export default function UpgradeTimeline({ upgrades, networks, zips, }: {
     </div>);
 }
 
-/** Holds the place of a value that comes from the network, until the first answer. */
 function Bone({ className }: {
     className?: string;
 }) {
@@ -187,12 +163,10 @@ function TimelineRow({ row, current, first, last, zips, loading }: {
     zips: ZipLink[];
     loading: boolean;
 }) {
-    // a height with no date: the date comes from the network
     const waits = loading && !row.date && row.height !== undefined;
     const { u, height, date, active } = row;
     const chip = "inline-block rounded-md border border-border-subtle px-1.5 py-0.5 font-mono text-xs text-muted-foreground";
     return (<li className={cn(GRID, 
-        // no activation on this network: in the background until the reader points at it
         height === undefined && "opacity-45 transition-opacity duration-150 focus-within:opacity-100 hover:opacity-100")}>
       <div className="hidden pt-0.5 text-right sm:block">
         {date && <time dateTime={date} className="font-mono text-sm tabular-nums text-muted-foreground">{date.slice(5)}</time>}

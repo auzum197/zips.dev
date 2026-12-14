@@ -914,7 +914,6 @@ async function main(): Promise<void> {
     fs.writeFileSync(path.join(PUBLIC_API, "upgrades.json"), JSON.stringify({
         ...meta,
         networks: upgradesYaml.networks ?? [],
-        // `mainnet` and `testnet` are the activation dates: the API has had these two fields from the start
         upgrades: (upgradesYaml.upgrades ?? []).map((u) => ({ ...u, mainnet: u.activations?.mainnet?.date, testnet: u.activations?.testnet?.date })),
     }));
     console.log("sync: wrote content/ + public/api/ snapshots");

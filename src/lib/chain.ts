@@ -1,15 +1,9 @@
-/* The live state of a Zcash network, read in the browser from a ZecBlock v1
- * API (https://zecblock.com/docs). No file access: client components use
- * this module. */
 
 export interface ChainState {
-    /** Height of the best block. */
     tip: number;
-    /** Activation height of each upgrade that the node knows, by upgrade id. */
     heights: Record<string, number>;
 }
 
-/** "NU6.1" → "nu61": the id of the upgrade in data/upgrades.yaml. */
 export const upgradeId = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 export async function fetchChain(api: string, signal?: AbortSignal): Promise<ChainState> {
@@ -31,7 +25,6 @@ export async function fetchChain(api: string, signal?: AbortSignal): Promise<Cha
     return { tip: data.blocks, heights };
 }
 
-/** UTC date (YYYY-MM-DD) of the block at a height. */
 export async function fetchBlockDate(api: string, height: number, signal?: AbortSignal): Promise<string> {
     const res = await fetch(`${api}/v1/blocks/${height}`, { signal });
     if (!res.ok)

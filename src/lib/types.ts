@@ -108,49 +108,37 @@ export interface ExternalSnapshot {
     sources: ExternalSource[];
     prs: PrMeta[];
 }
-/** A network that an upgrade activates on: data/upgrades.yaml `networks`. */
 export interface Network {
     id: string;
     name: string;
-    /** Base URL of a ZecBlock v1 API for this network. */
     api?: string;
-    /** Block target spacing in seconds. */
     spacing?: number;
 }
 export interface Activation {
     height?: number;
-    /** YYYY-MM-DD (UTC) of the activation block. Not set before it is mined. */
     date?: string;
-    /** YYYY-MM-DD (UTC) that the activation is expected on, before it is mined. */
     expected?: string;
 }
 export interface Upgrade {
     id: string;
     name: string;
     code: string;
-    /** Activation dates of the two first networks: the public API has had these fields from the start. */
     mainnet?: string;
     testnet?: string;
-    /** One entry per network id. */
     activations: Record<string, Activation>;
     status?: string;
     summary: string;
     zips: number[];
-    /** Slugs of included documents that have no ZIP number. */
     drafts?: string[];
 }
-/** An included document of an upgrade, at the place where the site has it. */
 export interface UpgradeDoc {
     key: string;
     number: number | null;
     title: string;
     status: string;
     category: string;
-    /** The catalogue entry, when the document is merged. */
     zip?: ZipMeta;
-    /** Site path, or null when no snapshot has the document. */
     href: string | null;
-    /** The open PR that has the document, when it is not merged. */
     pr?: {
         number: number;
         href: string;

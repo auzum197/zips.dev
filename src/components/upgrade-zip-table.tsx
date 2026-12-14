@@ -5,8 +5,6 @@ import { useLabels } from "@/i18n/labels";
 import StatusBadge from "@/components/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, } from "@/components/ui/table";
 import type { UpgradeDoc } from "@/lib/types";
-/** The included documents of an upgrade. A document that is not merged
- *  links to its rendering in the open PR, and the row names that PR. */
 export default function UpgradeZipTable({ docs }: {
     docs: UpgradeDoc[];
 }) {

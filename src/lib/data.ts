@@ -164,9 +164,6 @@ export function getUpgrades(): Upgrade[] {
         return { ...u, activations, mainnet: activations.mainnet?.date, testnet: activations.testnet?.date };
     });
 }
-/** Every included document of an upgrade, each at the place where the site
- *  has it: the merged catalogue first, then an open zcash/zips PR, then a
- *  watched third-party PR. */
 export function getUpgradeDocs(u: Upgrade): UpgradeDoc[] {
     const fromPr = (slug: string, number: number | null): UpgradeDoc | null => {
         for (const pr of [...getPrs(), ...getExternalPrs()]) {
@@ -208,7 +205,6 @@ export function getUpgradeDocs(u: Upgrade): UpgradeDoc[] {
     }
     return docs;
 }
-/** Open PRs that change an included document of the upgrade. */
 export function prsForUpgrade(u: Upgrade): PrMeta[] {
     const slugs = new Set([...u.zips.map((n) => `zip-${String(n).padStart(4, "0")}`), ...(u.drafts ?? [])]);
     return [...getPrs(), ...getExternalPrs()]

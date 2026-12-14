@@ -11,8 +11,6 @@ type Story = StoryObj<typeof UpgradeTimeline>;
 
 const link = (n: number) => ({ label: String(n), href: `/zip/${n}/`, title: "" });
 
-/* No `api` on the networks: the story shows the state of the data, with no
-   request. An activation with a date is in the past. */
 export const Default: Story = {
     args: {
         networks: [
@@ -36,7 +34,6 @@ export const Default: Story = {
                     testnet: { height: 2976000, date: "2024-08-28" },
                 },
             }),
-            // active on Testnet, not mined on Mainnet
             makeUpgrade({
                 id: "nu7",
                 name: "NU7",
@@ -45,7 +42,6 @@ export const Default: Story = {
                     testnet: { height: 4465026, date: "2026-10-05" },
                 },
             }),
-            // no height on any network
             makeUpgrade({ id: "nu8", name: "NU8", activations: {} }),
         ],
         zips: {

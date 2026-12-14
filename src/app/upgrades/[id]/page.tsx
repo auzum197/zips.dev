@@ -57,7 +57,6 @@ export default async function UpgradePage({ params, }: {
       </p>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h1 className="font-display text-2xl font-semibold tracking-tight">{u.name}</h1>
-        {/* the code only when it is not the name: Overwinter is NU1 */}
         {u.code.toUpperCase() !== u.name.toUpperCase() && <span className="font-mono text-sm text-faint">{u.code}</span>}
         {u.status === "proposed" && <StatusBadge status={u.status}/>}
       </div>
