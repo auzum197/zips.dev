@@ -108,15 +108,42 @@ export interface ExternalSnapshot {
     sources: ExternalSource[];
     prs: PrMeta[];
 }
+export interface Network {
+    id: string;
+    name: string;
+    api?: string;
+    spacing?: number;
+}
+export interface Activation {
+    height?: number;
+    date?: string;
+    expected?: string;
+}
 export interface Upgrade {
     id: string;
     name: string;
     code: string;
     mainnet?: string;
     testnet?: string;
+    activations: Record<string, Activation>;
     status?: string;
     summary: string;
     zips: number[];
+    drafts?: string[];
+}
+export interface UpgradeDoc {
+    key: string;
+    number: number | null;
+    title: string;
+    status: string;
+    category: string;
+    zip?: ZipMeta;
+    href: string | null;
+    pr?: {
+        number: number;
+        href: string;
+        source: string | null;
+    };
 }
 export interface Implementation {
     name: string;

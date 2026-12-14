@@ -2,9 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import yaml from "js-yaml";
-import { prPreviews } from "./pr-links";
+import { prBaseHref, prPreviews } from "./pr-links";
 import type { ZipHeading, ZipTranslation } from "./types";
-import type { Crossrefs, ExternalSnapshot, ExternalSource, Implementation, NewProposal, PrMeta, PrPreview, Upgrade, UpstreamMeta, ZipMeta, } from "./types";
+import type { Activation, Crossrefs, ExternalSnapshot, ExternalSource, Implementation, Network, NewProposal, PrMeta, PrPreview, Upgrade, UpgradeDoc, UpstreamMeta, ZipMeta, } from "./types";
 export { prBaseHref, prPreviewHref, prPreviews } from "./pr-links";
 const CONTENT = path.join(process.cwd(), "content");
 const DATA = path.join(process.cwd(), "data");
@@ -141,11 +141,75 @@ export function getExternalPrsForSource(id: string): PrMeta[] {
 export function getExternalPr(id: string, n: number): PrMeta | undefined {
     return getExternalPrs().find((p) => p.source === id && p.number === n);
 }
+const day = (v: unknown): string | undefined => v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === "string" ? v.slice(0, 10) : undefined;
+type UpgradesDoc = {
+    networks?: Network[];
+    upgrades?: Array<Omit<Upgrade, "activations" | "mainnet" | "testnet"> & {
+        activations?: Record<string, {
+            height?: number;
+            date?: unknown;
+            expected?: unknown;
+        }>;
+    }>;
+};
+const upgradesDoc = () => yaml.load(fs.readFileSync(path.join(DATA, "upgrades.yaml"), "utf8")) as UpgradesDoc;
+export function getNetworks(): Network[] {
+    return upgradesDoc().networks ?? [];
+}
 export function getUpgrades(): Upgrade[] {
-    const doc = yaml.load(fs.readFileSync(path.join(DATA, "upgrades.yaml"), "utf8")) as {
-        upgrades: Upgrade[];
+    return (upgradesDoc().upgrades ?? []).map((u) => {
+        const activations: Record<string, Activation> = {};
+        for (const [net, a] of Object.entries(u.activations ?? {}))
+            activations[net] = { height: a.height, date: day(a.date), expected: day(a.expected) };
+        return { ...u, activations, mainnet: activations.mainnet?.date, testnet: activations.testnet?.date };
+    });
+}
+export function getUpgradeDocs(u: Upgrade): UpgradeDoc[] {
+    const fromPr = (slug: string, number: number | null): UpgradeDoc | null => {
+        for (const pr of [...getPrs(), ...getExternalPrs()]) {
+            const preview = prPreviews(pr).find((p) => p.slug === slug);
+            if (!preview)
+                continue;
+            const base = prBaseHref(pr);
+            return {
+                key: slug,
+                number,
+                title: preview.title,
+                status: preview.status,
+                category: "",
+                href: `${base}/${slug}/`,
+                pr: { number: pr.number, href: `${base}/`, source: pr.source },
+            };
+        }
+        return null;
     };
-    return doc.upgrades ?? [];
+    const merged = (z: ZipMeta): UpgradeDoc => ({
+        key: z.slug,
+        number: z.number,
+        title: z.title,
+        status: z.status,
+        category: z.category,
+        zip: z,
+        href: z.number !== null ? `/zip/${z.number}/` : `/drafts/${z.slug}/`,
+    });
+    const missing = (key: string, number: number | null): UpgradeDoc => ({ key, number, title: "", status: "", category: "", href: null });
+    const docs: UpgradeDoc[] = [];
+    for (const n of u.zips) {
+        const slug = `zip-${String(n).padStart(4, "0")}`;
+        const z = getZipByNumber(n);
+        docs.push(z ? merged(z) : fromPr(slug, n) ?? missing(slug, n));
+    }
+    for (const slug of u.drafts ?? []) {
+        const z = getDrafts().find((d) => d.slug === slug);
+        docs.push(z ? merged(z) : fromPr(slug, null) ?? missing(slug, null));
+    }
+    return docs;
+}
+export function prsForUpgrade(u: Upgrade): PrMeta[] {
+    const slugs = new Set([...u.zips.map((n) => `zip-${String(n).padStart(4, "0")}`), ...(u.drafts ?? [])]);
+    return [...getPrs(), ...getExternalPrs()]
+        .filter((pr) => prPreviews(pr).some((p) => slugs.has(p.slug)))
+        .sort((x, y) => y.updatedAt.localeCompare(x.updatedAt));
 }
 export function getImplementations(): Implementation[] {
     const doc = yaml.load(fs.readFileSync(path.join(DATA, "implementations.yaml"), "utf8")) as {

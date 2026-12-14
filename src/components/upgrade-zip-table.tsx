@@ -4,9 +4,9 @@ import { localTitle } from "@/lib/data";
 import { useLabels } from "@/i18n/labels";
 import StatusBadge from "@/components/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, } from "@/components/ui/table";
-import type { ZipMeta } from "@/lib/types";
-export default function UpgradeZipTable({ zips }: {
-    zips: ZipMeta[];
+import type { UpgradeDoc } from "@/lib/types";
+export default function UpgradeZipTable({ docs }: {
+    docs: UpgradeDoc[];
 }) {
     const t = useTranslations("Table");
     const locale = useLocale();
@@ -21,24 +21,26 @@ export default function UpgradeZipTable({ zips }: {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {zips.map((z) => (<TableRow key={z.slug}>
+        {docs.map((d) => {
+            const number = d.number !== null ? String(d.number) : "";
+            return (<TableRow key={d.key}>
             <TableCell className="whitespace-nowrap font-mono">
-              <Link href={`/zip/${z.number}/`} className="hover:text-accent">
-                {z.displayNumber}
-              </Link>
+              {d.href ? (<Link href={d.href} className="hover:text-accent">{number}</Link>) : number}
             </TableCell>
             <TableCell>
-              <Link href={`/zip/${z.number}/`} className="hover:text-accent">
-                {localTitle(z, locale)}
-              </Link>
+              {d.href ? (<Link href={d.href} className="hover:text-accent">{d.zip ? localTitle(d.zip, locale) : d.title}</Link>) : (<span className="font-mono text-muted-foreground">{d.key}</span>)}
+              {d.pr && (<Link href={d.pr.href} className="ml-2 whitespace-nowrap font-mono text-xs text-muted-foreground hover:text-accent">
+                  #{d.pr.number}
+                </Link>)}
             </TableCell>
             <TableCell>
-              <StatusBadge status={z.status}/>
+              {d.status && <StatusBadge status={d.status}/>}
             </TableCell>
             <TableCell className="text-muted-foreground">
-              {label.category(z.category)}
+              {d.category && label.category(d.category)}
             </TableCell>
-          </TableRow>))}
+          </TableRow>);
+        })}
       </TableBody>
     </Table>);
 }

@@ -9,45 +9,46 @@ const meta: Meta<typeof UpgradeTimeline> = {
 export default meta;
 type Story = StoryObj<typeof UpgradeTimeline>;
 
+const link = (n: number) => ({ label: String(n), href: `/zip/${n}/`, title: "" });
+
 export const Default: Story = {
     args: {
+        networks: [
+            { id: "mainnet", name: "Mainnet" },
+            { id: "testnet", name: "Testnet" },
+        ],
         upgrades: [
-            makeUpgrade({
-                id: "overwinter",
-                name: "Overwinter",
-                code: "overwinter",
-                mainnet: "2018-02-28",
-                testnet: "2018-01-20",
-                summary: "The first network upgrade — transaction expiry and improved replay protection.",
-                zips: [200, 201, 202],
-            }),
             makeUpgrade({
                 id: "sapling",
                 name: "Sapling",
-                code: "sapling",
-                mainnet: "2018-10-28",
-                testnet: "2018-09-12",
-                summary: "Brought privacy to light-client users with much cheaper shielded transactions.",
-                zips: [200, 201, 221, 243],
+                activations: {
+                    mainnet: { height: 419200, date: "2018-10-29" },
+                    testnet: { height: 280000, date: "2018-08-01" },
+                },
             }),
             makeUpgrade({
                 id: "nu6",
                 name: "NU6",
-                code: "nu6",
-                status: "final",
-                summary: "Introduces a non-direct funding mechanism for the Zcash Community Grants lockbox.",
-                zips: [200, 1015],
+                activations: {
+                    mainnet: { height: 2726400, date: "2024-11-25" },
+                    testnet: { height: 2976000, date: "2024-08-28" },
+                },
             }),
             makeUpgrade({
                 id: "nu7",
                 name: "NU7",
-                code: "nu7",
-                status: "proposed",
-                mainnet: undefined,
-                testnet: undefined,
-                summary: "Proposed next upgrade — contents not yet finalized.",
-                zips: [],
+                activations: {
+                    mainnet: { height: 3543405 },
+                    testnet: { height: 4465026, date: "2026-10-05" },
+                },
             }),
+            makeUpgrade({ id: "nu8", name: "NU8", activations: {} }),
         ],
+        zips: {
+            sapling: [32, 143, 205].map(link),
+            nu6: [236, 253].map(link),
+            nu7: [218, 235, 259].map(link),
+            nu8: [{ label: "280", href: null, title: "" }],
+        },
     },
 };
