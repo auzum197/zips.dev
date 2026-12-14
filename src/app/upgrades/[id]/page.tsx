@@ -7,6 +7,7 @@ import { labels } from "@/i18n/labels";
 import StatusBadge from "@/components/status-badge";
 import UpgradeZipTable from "@/components/upgrade-zip-table";
 import UpgradeActivations from "@/components/upgrade-activations";
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { getNetworks, getUpgradeDocs, getUpgrades, prBaseHref, prsForUpgrade } from "@/lib/data";
 import type { Upgrade } from "@/lib/types";
 function getUpgrade(id: string): Upgrade | undefined {
@@ -26,7 +27,6 @@ export async function generateMetadata({ params, }: {
     const u = getUpgrade(id);
     if (!u)
         return { title: (await getTranslations("Upgrades"))("notFound") };
-    // "Overwinter (NU1)" reads well; "NU7 (NU7)" does not
     const name = u.name.toUpperCase() === u.code.toUpperCase() ? u.name : `${u.name} (${u.code})`;
     return ogMetadata({
         title: name,
@@ -45,7 +45,6 @@ export default async function UpgradePage({ params, }: {
     if (!u)
         notFound();
     const docs = getUpgradeDocs(u);
-    const deployed = docs.filter((d) => d.title.startsWith("Deployment of") && d.href);
     const networks = getNetworks().filter((n) => u.activations[n.id]);
     const prs = prsForUpgrade(u);
     const t = await getTranslations("Upgrades");
@@ -60,17 +59,9 @@ export default async function UpgradePage({ params, }: {
         {u.code.toUpperCase() !== u.name.toUpperCase() && <span className="font-mono text-sm text-faint">{u.code}</span>}
         {u.status === "proposed" && <StatusBadge status={u.status}/>}
       </div>
-      <dl className="mb-4 mt-2 grid w-fit grid-cols-[auto_auto_auto] gap-x-6 gap-y-0.5 text-sm">
+      <div className="mb-5 mt-3">
         <UpgradeActivations upgrade={u} networks={networks}/>
-        {deployed.length > 0 && (<div className="col-span-3 grid grid-cols-subgrid">
-            <dt className="text-muted-foreground">{t("deployment")}</dt>
-            <dd className="col-span-2 flex flex-wrap gap-x-3">
-              {deployed.map((d) => (<Link key={d.key} href={d.href!} className="underline underline-offset-2 hover:text-accent">
-                  ZIP {d.number}
-                </Link>))}
-            </dd>
-          </div>)}
-      </dl>
+      </div>
       <p className="mb-8 max-w-[52rem] text-muted-foreground">{labels(await getTranslations("Data")).upgradeSummary(u.id, u.summary)}</p>
 
       <section className="mb-8">
@@ -84,14 +75,23 @@ export default async function UpgradePage({ params, }: {
           <h2 className="mb-3 text-base font-semibold tracking-tight">
             {t("openPrs")} <span className="font-normal text-faint">({prs.length})</span>
           </h2>
-          <ul className="max-w-[52rem] divide-y divide-border-subtle border-y border-border-subtle text-sm">
-            {prs.map((pr) => (<li key={`${pr.source ?? ""}${pr.number}`}>
-                <Link href={`${prBaseHref(pr)}/`} className="group flex items-baseline gap-3 py-2">
-                  <span className="w-14 shrink-0 font-mono tabular-nums text-muted-foreground group-hover:text-accent">#{pr.number}</span>
-                  <span className="min-w-0 group-hover:text-accent">{pr.title}</span>
-                </Link>
-              </li>))}
-          </ul>
+          <div className="max-w-[52rem]">
+            <Table className="border-t border-border-subtle">
+              <TableBody>
+                {prs.map((pr) => {
+                    const href = `${prBaseHref(pr)}/`;
+                    return (<TableRow key={`${pr.source ?? ""}${pr.number}`}>
+                    <TableCell className="w-px whitespace-nowrap pr-4 font-mono tabular-nums text-muted-foreground">
+                      <Link href={href} className="hover:text-accent">#{pr.number}</Link>
+                    </TableCell>
+                    <TableCell>
+                      <Link href={href} className="hover:text-accent">{pr.title}</Link>
+                    </TableCell>
+                  </TableRow>);
+                })}
+              </TableBody>
+            </Table>
+          </div>
         </section>)}
 
     </>);
