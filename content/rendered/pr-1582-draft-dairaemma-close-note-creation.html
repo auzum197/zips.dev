@@ -1,0 +1,700 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT", and "SHOULD" in this document are to be
+interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only when, they appear in
+all capitals.</p>
+<p>The term "network upgrade" in this document is to be interpreted as described
+in ZIP 200. <sup><a href="#user-content-fn-zip-0200" id="user-content-fnref-zip-0200" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<p>The character § is used when referring to sections of the Zcash Protocol
+Specification. <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup></p>
+<p>The terms "Mainnet" and "Testnet" are to be interpreted as described in
+§ 3.12 ‘Mainnet and Testnet’. <sup><a href="#user-content-fn-protocol-networks" id="user-content-fnref-protocol-networks" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup></p>
+<p>Following the convention of ZIP 229 <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, <em>Sapling pool</em>, <em>Orchard pool</em>,
+and <em>Ironwood pool</em> refer to chain value pools, as distinct from the protocols
+that operate on them. <sup><a href="#user-content-fn-zip-0258" id="user-content-fnref-zip-0258" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup></p>
+<p>NU8 refers to the network upgrade specified in ZIP 280. <sup><a href="#user-content-fn-zip-0280" id="user-content-fnref-zip-0280" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup></p>
+<p>A pool is "closed to note creation" from a given block height if:</p>
+<ul>
+<li>no note created in that pool by a block at or after that height, using the
+shielded protocol in effect for the pool at that height, can ever be spent;
+and</li>
+<li>any such note that is created is treated as zero value for the purpose of
+transaction balance.</li>
+</ul>
+<p>This does not prevent a later network upgrade from deploying another protocol
+that creates notes in the same pool.</p>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>This proposal defines consensus rules that close a shielded pool to note
+creation, with a block height for each of the <em>Sapling pool</em>, the <em>Orchard
+pool</em>, and the <em>Ironwood pool</em>. From the <em>Sapling pool</em>'s height, no transaction
+may contain a Sapling Output description. From the height of the <em>Orchard pool</em>
+or of the <em>Ironwood pool</em>, every Action of that pool must have outputs disabled,
+so that the note it creates has zero value. Its anchor must also refer to the
+pool's tree as it was before that height, so that no note created afterward can
+be spent.</p>
+<p>As a result, every note that can be spent in a closed pool has its note
+commitment in that pool's note commitment tree as of the block before its
+height. The proposal does not prevent spending from any pool.</p>
+<p>The change only restricts which transactions are valid. It can therefore be
+deployed either as part of a network upgrade, or as a soft fork.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>The Sapling and Orchard shielded protocols rely on cryptography that is not
+secure against an adversary able to compute discrete logarithms on the curves
+they use. Such an adversary could forge proofs and signatures, and so could
+create notes that do not correspond to issued funds. Neither the <em>Sapling pool</em>
+nor the <em>Orchard pool</em> was designed to be recoverable in that situation, as the
+<em>Ironwood pool</em> was. <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup></p>
+<h2 id="retrospective-recoverability"><a class="hanchor" href="#retrospective-recoverability" aria-hidden="true" tabindex="-1">#</a>Retrospective recoverability</h2>
+<p>It is nevertheless possible to recover funds from these pools after such an
+attack becomes feasible, by statements proven with post-quantum cryptography:
+the
+<a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/sapling-recovery.html">SaplingToIronwood</a>
+<sup><a href="#user-content-fn-pqzcash-sapling" id="user-content-fnref-pqzcash-sapling" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> and
+<a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/orchard-recovery.html">OrchardToIronwood</a>
+<sup><a href="#user-content-fn-pqzcash-orchard" id="user-content-fnref-pqzcash-orchard" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> statements. Each lets the holder of a note in the old pool
+move its value to the <em>Ironwood pool</em>. They take the old pool's note commitment
+tree as the record of who holds funds in that pool.</p>
+<p>That record can be relied on only if two things hold.</p>
+<p>First, every note in the record that can be spent was created while the old
+protocol remained unattacked. Once a pool is closed to note creation, every note
+in it that can be spent was created before the closure. An adversary would
+therefore have needed an attack <em>before the closure</em> in order to create a note
+that does not correspond to issued funds. It is not enough for a note created
+after the closure to have zero value: it must not be spendable at all. See
+[Rationale for defining closure by what can be spent].</p>
+<p>Second, an adversary who obtains an attack later cannot reinterpret a note that
+is already in the record. The recovery statements are designed to ensure that,
+once the record is fixed. See [Rationale for relying on the record after
+closure].</p>
+<p>Together: before the closure an adversary can add to the record but is assumed
+to have no attack, and after it they may have an attack but cannot add to the
+record.</p>
+<h2 id="the-record-and-the-balance"><a class="hanchor" href="#the-record-and-the-balance" aria-hidden="true" tabindex="-1">#</a>The record and the balance</h2>
+<p>The conditions above concern the record. They do not protect the pool's balance.
+While the old protocol's spends remain valid, an adversary able to forge them
+can withdraw up to the pool's chain value pool balance. That holds whether or
+not the pool is closed to note creation. So two times matter:</p>
+<ul>
+<li>the record is sound if no adversary had an attack before the closure;</li>
+<li>the balance is sound if no adversary had an attack before the old protocol's
+spends were turned off.</li>
+</ul>
+<p>Recovering every holder's funds needs both. Closure is necessary for that, and
+is not sufficient.</p>
+<h2 id="why-closing-a-pool-to-deposits-is-not-enough"><a class="hanchor" href="#why-closing-a-pool-to-deposits-is-not-enough" aria-hidden="true" tabindex="-1">#</a>Why closing a pool to deposits is not enough</h2>
+<p>Deposits were disabled for the <em>Sprout pool</em> at Canopy <sup><a href="#user-content-fn-zip-0211" id="user-content-fnref-zip-0211" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>, for the
+<em>Orchard pool</em> at NU6.3 <sup><a href="#user-content-fn-zip-2006" id="user-content-fnref-zip-2006" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>, and for the <em>Sapling pool</em> at NU8
+<sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup>. That limits the value at risk, since the pool's chain value pool
+balance can then only fall. <sup><a href="#user-content-fn-zip-0209" id="user-content-fnref-zip-0209" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> It does not give the first condition
+for the record, because transfers within the pool still create notes.</p>
+<h2 id="why-this-should-be-done-early"><a class="hanchor" href="#why-this-should-be-done-early" aria-hidden="true" tabindex="-1">#</a>Why this should be done early</h2>
+<p>A pool's old spend protocol would be turned off, by a freeze <sup><a href="#user-content-fn-draft-freeze" id="user-content-fnref-draft-freeze" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup> or
+otherwise, in response to evidence of an attack. That evidence may be
+circumstantial or contestable: for example, a report that an attack has leaked,
+or signs that the pool is being drained slowly.</p>
+<p>It then has to be decided whether recovery from the pool is still allowed.
+Suppose the pool was closed to note creation, and it remains reasonable to
+believe that no adversary had an attack before the closure. Then the record is
+sound, and the claims made through the recovery statements are those of
+legitimate holders. So recovery can be allowed.</p>
+<p>If the closure were later, or were made only by the freeze, the record might
+hold counterfeit notes. There would then be an argument against allowing
+recovery at all, because it could help the adversary to extract the proceeds of
+their attack. Legitimate holders would bear the cost of that.</p>
+<p>It is contestable to assume that no adversary had a particular attack before a
+given time. The earlier that time is, the more convincing the assumption. This
+motivates closing a pool to note creation even before a risk assessment favours
+preventing withdrawals from it.</p>
+<p>Other reasons to close early, and the reasons that it is practical to do so, are
+given in [Rationale for closing early].</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<p>After activation of this proposal, a transaction that spends notes from the
+<em>Sapling pool</em> or the <em>Orchard pool</em> cannot create change in that pool. Its
+balancing value for the pool is then the total value of the notes it spends
+there, and is public. If it spends a single note, it reveals that note's value.</p>
+<p>Holders who move funds out of either pool after its activation, and especially
+many holders doing so in a short period, may be easier to identify from the
+amounts and timing of their transactions. Similar considerations were discussed
+for migration from Sprout to Sapling in ZIP 308 <sup><a href="#user-content-fn-zip-0308" id="user-content-fnref-zip-0308" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup>, and are addressed
+for these pools by ZIP 318 <sup><a href="#user-content-fn-zip-0318" id="user-content-fnref-zip-0318" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>; see [Effect on migration].</p>
+<p>Holders who prepare or move their funds before this proposal takes effect can
+still use change outputs when doing so.</p>
+<p>This proposal reveals nothing about notes that remain in either pool.</p>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>A note created in a pool, at or after the block height from which that pool is
+closed to note creation, cannot ever be spent, and has zero value for the
+purpose of transaction balance.</li>
+<li>Each pool can be closed independently, and at its own height.</li>
+<li>Every block that is valid after the change would also have been valid before
+it, so that the change can be deployed as a soft fork.</li>
+<li>The rules that close the pools do not alter the encoding of transactions or
+blocks, any signature hash, or how treestates are computed.</li>
+<li>No transaction from a pool's height depends on the state of that pool's note
+commitment tree after the block before that height.</li>
+<li>The proposal does not prevent funds in any pool from being spent.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<ul>
+<li>This proposal does not by itself define a mechanism by which funds in either
+pool can be recovered once the protocols currently used to spend them can no
+longer be relied on.</li>
+<li>This proposal does not affect the transparent protocol.</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<p>Since NU8 has activated on Testnet and Mainnet, the rules of ZIP 219 <sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219-2" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup>
+are in force: no value can enter the <em>Sapling pool</em>, and coinbase transactions
+contain no Sapling Output descriptions.</p>
+<p>For each network, and for each pool <math><mi>P</mi></math> among the <em>Sapling pool</em>, the <em>Orchard
+pool</em>, and the <em>Ironwood pool</em>, CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>) is either <math><mi>⊥</mi></math> or
+the block height from which <math><mi>P</mi></math> is closed to note creation on that network, as
+determined by this proposal's [Deployment]. It is written
+CLOSED_TO_NOTE_CREATION(Sapling), CLOSED_TO_NOTE_CREATION(Orchard), or
+CLOSED_TO_NOTE_CREATION(Ironwood) for a particular pool.</p>
+<h2 id="consensus-rules"><a class="hanchor" href="#consensus-rules" aria-hidden="true" tabindex="-1">#</a>Consensus rules</h2>
+<p>The following rules apply, for each pool <math><mi>P</mi></math> whose CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>)
+is not <math><mi>⊥</mi><mtext>,</mtext></math> to every transaction in a block at a height greater than or equal
+to CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>), of every transaction version that is otherwise
+valid:</p>
+<ul>
+<li>If <math><mi>P</mi></math> is the <em>Sapling pool</em>: the transaction MUST NOT contain any Sapling
+Output descriptions.</li>
+<li>If <math><mi>P</mi></math> is the <em>Orchard pool</em> or the <em>Ironwood pool</em>, and the transaction
+contains any Action descriptions of <math><mi>P</mi><mtext>:</mtext></math> the <code>enableOutputs</code> flag that applies
+to them MUST be 0, and the anchor that applies to them MUST refer to the final
+treestate of <math><mi>P</mi></math> of a block of height less than CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>).</li>
+</ul>
+<p>In terms of transaction fields, these rules are equivalent to the following:</p>
+<ul>
+<li>For the <em>Sapling pool</em>: <code>nOutputsSapling</code> MUST be 0.</li>
+<li>For the <em>Orchard pool</em>: if <code>nActionsOrchard</code> is nonzero, the <code>enableOutputs</code>
+bit of <code>flagsOrchard</code> MUST be 0, and <code>anchorOrchard</code> MUST satisfy the rule on
+anchors above.</li>
+<li>For the <em>Ironwood pool</em>: if <code>nActionsIronwood</code> is nonzero, the <code>enableOutputs</code>
+bit of <code>flagsIronwood</code> MUST be 0, and <code>anchorIronwood</code> MUST satisfy the rule
+on anchors above.</li>
+</ul>
+<p>For version 5 <sup><a href="#user-content-fn-zip-0225" id="user-content-fnref-zip-0225" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup> and version 6 <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> transactions these are the
+fields of those names. For version 7 transactions <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup> they are the
+fields of those names in the Sapling bundle (<code>bundleType</code> <math><mo lspace="0em" rspace="0em">=</mo></math>
+<code>SaplingBundleId</code>), the Orchard bundle (<code>bundleType</code> <math><mo lspace="0em" rspace="0em">=</mo></math> <code>OrchardBundleId</code>), and
+the Ironwood bundle (<code>bundleType</code> <math><mo lspace="0em" rspace="0em">=</mo></math> <code>IronwoodBundleId</code>). The count and the
+flags are in a bundle's effecting data, and the anchor is in its authorizing
+data.</p>
+<p>A ZIP that defines a new transaction version, or a new variant of the Sapling,
+Orchard, or Ironwood bundle type, MUST specify how these rules apply to it.</p>
+<p>The rule on anchors restricts the existing rule that an Orchard or Ironwood
+anchor refers to some earlier block's final treestate of its pool.
+<sup><a href="#user-content-fn-protocol-actions" id="user-content-fnref-protocol-actions" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup></p>
+<p>No other consensus rule is changed by these rules. The encodings of
+transactions and blocks, the signature hashes, and the computation of
+treestates <sup><a href="#user-content-fn-protocol-transactions" id="user-content-fnref-protocol-transactions" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup> are unchanged. This proposal does not by
+itself change the consensus branch ID.</p>
+<h2 id="changes-to-the-zcash-protocol-specification"><a class="hanchor" href="#changes-to-the-zcash-protocol-specification" aria-hidden="true" tabindex="-1">#</a>Changes to the Zcash Protocol Specification</h2>
+<p>The changes below are to the specification as updated for NU8. <sup><a href="#user-content-fn-protocol" id="user-content-fnref-protocol-2" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup> They
+are written for the <em>Sapling pool</em> and the <em>Orchard pool</em>. Those for the
+<em>Orchard pool</em> apply in the same way to the <em>Ironwood pool</em>, with
+CLOSED_TO_NOTE_CREATION(Ironwood) and the Ironwood bundle's fields.</p>
+<h3 id="-34-transactions-and-treestates"><a class="hanchor" href="#-34-transactions-and-treestates" aria-hidden="true" tabindex="-1">#</a>§ 3.4 ‘Transactions and Treestates’</h3>
+<p>Add a note: from block height CLOSED_TO_NOTE_CREATION(Sapling) onward, the
+Sapling note commitment tree of every output treestate is that of the final
+treestate of the block at height CLOSED_TO_NOTE_CREATION(Sapling) <math><mrow><mo form="prefix" stretchy="false">−</mo><mn>1</mn><mtext>.</mtext></mrow></math> From
+block height CLOSED_TO_NOTE_CREATION(Orchard) onward, the Orchard note
+commitment tree continues to have one note commitment appended for each
+<em>Orchard-pool</em> Action description. Each of those commitments is to a note that
+the Action statement constrains to have zero value, and no anchor used from that
+height onward refers to a treestate that includes any of them.</p>
+<h3 id="-36-spend-transfers-output-transfers-and-their-descriptions"><a class="hanchor" href="#-36-spend-transfers-output-transfers-and-their-descriptions" aria-hidden="true" tabindex="-1">#</a>§ 3.6 ‘Spend Transfers, Output Transfers, and their Descriptions’</h3>
+<p>State that from block height CLOSED_TO_NOTE_CREATION(Sapling) onward a
+transaction cannot contain Output descriptions, so that no Output transfer can
+be performed. Spend transfers are unaffected.</p>
+<h3 id="-37-action-transfers-and-their-descriptions"><a class="hanchor" href="#-37-action-transfers-and-their-descriptions" aria-hidden="true" tabindex="-1">#</a>§ 3.7 ‘Action Transfers and their Descriptions’</h3>
+<p>State that from block height CLOSED_TO_NOTE_CREATION(Orchard) onward every
+Action transfer in the <em>Orchard pool</em> has <code>enableOutputs</code> set to 0, so that its
+output note has zero value.</p>
+<p>Add the rule on anchors of [Consensus rules] to the consensus rules of this
+section, after the existing rule on the <code>anchorOrchard</code> field.
+<sup><a href="#user-content-fn-protocol-actions" id="user-content-fnref-protocol-actions-2" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup></p>
+<h3 id="-38-note-commitment-trees"><a class="hanchor" href="#-38-note-commitment-trees" aria-hidden="true" tabindex="-1">#</a>§ 3.8 ‘Note Commitment Trees’</h3>
+<p>Add a note that from block height CLOSED_TO_NOTE_CREATION(Sapling) onward the
+Sapling note commitment tree does not change, and that from block height
+CLOSED_TO_NOTE_CREATION(Orchard) onward the Orchard note commitment tree changes
+only by the addition of commitments to notes of zero value.
+<sup><a href="#user-content-fn-protocol-notecommitmenttrees" id="user-content-fnref-protocol-notecommitmenttrees" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup></p>
+<h3 id="-472-sending-notes-sapling-and--482-dummy-notes-sapling"><a class="hanchor" href="#-472-sending-notes-sapling-and--482-dummy-notes-sapling" aria-hidden="true" tabindex="-1">#</a>§ 4.7.2 ‘Sending Notes (Sapling)’ and § 4.8.2 ‘Dummy Notes (Sapling)’</h3>
+<p>State that these procedures cannot be used from block height
+CLOSED_TO_NOTE_CREATION(Sapling) onward, because they produce Output
+descriptions.</p>
+<h3 id="-473-sending-notes-orchard-and--483-dummy-notes-orchard"><a class="hanchor" href="#-473-sending-notes-orchard-and--483-dummy-notes-orchard" aria-hidden="true" tabindex="-1">#</a>§ 4.7.3 ‘Sending Notes (Orchard)’ and § 4.8.3 ‘Dummy Notes (Orchard)’</h3>
+<p>State that from block height CLOSED_TO_NOTE_CREATION(Orchard) onward, notes
+cannot be sent in the <em>Orchard pool</em>: every Action's output note there is a
+dummy note.</p>
+<h3 id="-712-transaction-consensus-rules"><a class="hanchor" href="#-712-transaction-consensus-rules" aria-hidden="true" tabindex="-1">#</a>§ 7.1.2 ‘Transaction Consensus Rules’</h3>
+<p>Add the rules of [Consensus rules] above, each marked as applying from the
+height of its pool. <sup><a href="#user-content-fn-protocol-txnconsensus" id="user-content-fnref-protocol-txnconsensus" data-footnote-ref="" aria-describedby="footnote-label">23</a></sup></p>
+<p>Add the following non-normative notes:</p>
+<ul>
+<li>The Action statement requires that the output note of an Action has zero value
+unless <code>enableOutputs</code> is 1. So from block height
+CLOSED_TO_NOTE_CREATION(Orchard) onward every <em>Orchard-pool</em> Action's output
+note has zero value.</li>
+<li>An existing rule requires at least one of <code>enableSpends</code> and <code>enableOutputs</code>
+to be 1 when there are <em>Orchard-pool</em> Actions. So from block height
+CLOSED_TO_NOTE_CREATION(Orchard) onward a transaction with <em>Orchard-pool</em>
+Actions has <code>enableSpends</code> set to 1 for them.</li>
+<li>A version 6 or version 7 transaction must satisfy at least one of a list of
+output-side conditions, as modified by ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-2" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>. A condition that
+needs an output in a pool cannot be satisfied once that pool is closed to note
+creation: <code>nOutputsSapling > 0</code>, or <code>nActionsOrchard > 0</code> with
+<code>enableOutputsOrchard = 1</code>, or <code>nActionsIronwood > 0</code> with
+<code>enableOutputsIronwood = 1</code>. The transaction then satisfies one of the others,
+among which are these:
+<ul>
+<li><code>tx_out_count > 0</code> or <code>pq_out_count > 0</code>; that is, it has a legacy
+transparent output or a PQ output <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup>;</li>
+<li><code>zip233_amount > 0</code>, as defined in ZIP 233 <sup><a href="#user-content-fn-zip-0233" id="user-content-fnref-zip-0233" data-footnote-ref="" aria-describedby="footnote-label">25</a></sup>.</li>
+</ul>
+</li>
+<li>A version 5 transaction has neither PQ outputs nor an Ironwood component. So
+once the <em>Sapling pool</em> and the <em>Orchard pool</em> are both closed to note
+creation, it has at least one legacy transparent output.</li>
+<li>Once a pool is closed to note creation, the existing rule that its balancing
+value is nonnegative holds for every transaction that satisfies the rules
+above, since such a transaction cannot add value to the pool.</li>
+</ul>
+<h2 id="effect-on-other-zips"><a class="hanchor" href="#effect-on-other-zips" aria-hidden="true" tabindex="-1">#</a>Effect on other ZIPs</h2>
+<ul>
+<li>
+<p>ZIP 219 <sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219-3" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup>: its note that Sapling Output descriptions remain valid in
+non-coinbase transactions holds only before block height
+CLOSED_TO_NOTE_CREATION(Sapling). Its requirement that wallets not create
+Sapling outputs in transactions with inputs from outside the <em>Sapling pool</em> is
+subsumed from that height onward.</p>
+</li>
+<li>
+<p>ZIP 221 <sup><a href="#user-content-fn-zip-0221" id="user-content-fnref-zip-0221" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup>: the format of chain history tree nodes is unchanged, and
+so are the definitions of their fields. The following non-normative notes
+describe the effect on the values recorded.</p>
+<ul>
+<li>From block height CLOSED_TO_NOTE_CREATION(Sapling) onward,
+<code>hashEarliestSaplingRoot</code> and <code>hashLatestSaplingRoot</code> in every leaf node
+are the root of the Sapling note commitment tree at closure.</li>
+<li>If the <em>Orchard pool</em> is closed in a network upgrade,
+<code>hashEarliestOrchardRoot</code> and <code>hashLatestOrchardRoot</code> in every leaf node
+from block height CLOSED_TO_NOTE_CREATION(Orchard) onward are the root of
+the Orchard note commitment tree at closure.</li>
+<li>If it is closed by a soft fork, those two fields continue to change. They
+are roots of trees that no transaction can use as an anchor.</li>
+<li><code>nSaplingTxCount</code> and <code>nOrchardTxCount</code> continue to count transactions
+that spend from those pools.</li>
+</ul>
+<p>A deployment as a soft fork does not change the consensus branch ID, so it
+does not start a new chain history tree.</p>
+</li>
+<li>
+<p>ZIP 225 <sup><a href="#user-content-fn-zip-0225" id="user-content-fnref-zip-0225-2" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>, ZIP 229 <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229-3" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>, and ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-3" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>: the
+transaction formats are unchanged.</p>
+</li>
+<li>
+<p>ZIP 316 <sup><a href="#user-content-fn-zip-0316" id="user-content-fnref-zip-0316" data-footnote-ref="" aria-describedby="footnote-label">27</a></sup>: a Unified Address or other payment request that can only
+be satisfied by creating a note in a pool cannot be paid once that pool is
+closed to note creation.</p>
+</li>
+<li>
+<p>ZIP 318 <sup><a href="#user-content-fn-zip-0318" id="user-content-fnref-zip-0318-2" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>: see [Effect on migration].</p>
+</li>
+</ul>
+<h2 id="effect-on-migration"><a class="hanchor" href="#effect-on-migration" aria-hidden="true" tabindex="-1">#</a>Effect on migration</h2>
+<p>ZIP 318 <sup><a href="#user-content-fn-zip-0318" id="user-content-fnref-zip-0318-3" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup> specifies migration from the <em>Orchard pool</em> to the <em>Ironwood
+pool</em>, and ZIP 219 <sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219-4" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> extends it to the <em>Sapling pool</em>. Funds can still
+be moved out of a pool after it is closed to note creation. The procedure is
+affected in the same way for both:</p>
+<ul>
+<li>
+<p>Note preparation within the source pool is not possible once that pool is
+closed to note creation, because it
+creates notes of nonzero value in that pool. Notes that have not been prepared
+by the closure can only be migrated at their existing values.</p>
+</li>
+<li>
+<p>A migration transaction cannot produce change in the source pool. The
+canonical migration transaction still has exactly one spend from the source
+pool. For the <em>Orchard pool</em>, its two Actions both have dummy output notes.
+For the <em>Sapling pool</em>, it has no Output descriptions, and the padding that
+hides whether a change output is present is neither needed nor possible.</p>
+</li>
+<li>
+<p>A pre-signed migration transaction that does not satisfy the rules above, and
+has not been mined by the closure height, becomes invalid.
+For the <em>Orchard pool</em> this includes every transaction signed with
+<code>enableOutputs</code> set to 1, whether or not it has change, because the flags are
+covered by the signature hash. Such transactions need to be re-created.</p>
+</li>
+<li>
+<p>A migration transaction from the <em>Orchard pool</em> needs an anchor from before
+CLOSED_TO_NOTE_CREATION(Orchard). The anchor-height buckets of ZIP 318 whose
+boundary is at or after that height cannot be used for it. Every note that can
+be spent is in the tree as of the block before that height, so the root of
+that tree can serve every such transaction.</p>
+</li>
+</ul>
+<p>Each migration transaction moves the whole value of the note it spends, less
+the fee, and reveals that value; see [Privacy Implications].</p>
+<h2 id="the-orchard-note-commitment-tree-after-closure"><a class="hanchor" href="#the-orchard-note-commitment-tree-after-closure" aria-hidden="true" tabindex="-1">#</a>The Orchard note commitment tree after closure</h2>
+<p>If the rules of [Consensus rules] for the <em>Orchard pool</em> are deployed in a
+network upgrade, then from block height CLOSED_TO_NOTE_CREATION(Orchard) onward
+the note commitments of <em>Orchard-pool</em> Action descriptions are not appended to
+the Orchard note commitment tree. The Orchard note commitment tree of every
+treestate from that height onward is that of the final treestate of the block at
+height CLOSED_TO_NOTE_CREATION(Orchard) <math><mrow><mo form="prefix" stretchy="false">−</mo><mn>1</mn><mtext>.</mtext></mrow></math></p>
+<p>If those rules are deployed as a soft fork, the note commitments continue to be
+appended. This proposal does not specify any later change to that.</p>
+<h2 id="configuration-and-rpc-names"><a class="hanchor" href="#configuration-and-rpc-names" aria-hidden="true" tabindex="-1">#</a>Configuration and RPC names</h2>
+<p>This section applies if this proposal is deployed as a soft fork, by the
+mechanism described in [Deployment].
+<sup><a href="#user-content-fn-draft-freeze-other-rules-deployed-by-this-mechanism" id="user-content-fnref-draft-freeze-other-rules-deployed-by-this-mechanism" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup> In that case each
+CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>) is <math><mi>⊥</mi></math> on each network until a height is built
+into a release or configured, and the rules of [Consensus rules] for <math><mi>P</mi></math> are its
+deployed rules in the sense of that mechanism.</p>
+<p>In a TOML configuration file, the configured heights SHOULD be given in a table
+<code>consensus.shielded_pool_closed_to_note_creation_heights</code>, with an optional key
+for each pool: <code>sapling</code>, <code>orchard</code> and <code>ironwood</code>. The value of each key is the
+configured height for that pool, as a block height. For example, in the
+configuration file of Zebra or of Zakura:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">[</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">consensus</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">.</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">shielded_pool_closed_to_note_creation_heights</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">sapling = &#x3C;</span><span style="--shiki-light:#6E011A;--shiki-light-font-style:italic;--shiki-dark:#FFB1AF;--shiki-dark-font-style:italic">block height></span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">orchard = &#x3C;</span><span style="--shiki-light:#6E011A;--shiki-light-font-style:italic;--shiki-dark:#FFB1AF;--shiki-dark-font-style:italic">block height></span></span></code></pre>
+<p>A full validator SHOULD report its effective heights in a field
+<code>shieldedPoolsClosedToNoteCreation</code> in the result of the <code>getblockchaininfo</code> RPC
+method. The value of the field is an object with a member for each pool that has
+an effective height, named <code>sapling</code>, <code>orchard</code> or <code>ironwood</code>. Each member is an
+object with two members: <code>height</code>, the effective height as a number, and
+<code>source</code>, which is <code>"builtin"</code> for a height built into the software and
+<code>"configured"</code> for a configured one. The field is omitted when no pool has an
+effective height. For example:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#032563;--shiki-dark:#ADDCFF">"shieldedPoolsClosedToNoteCreation"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: {</span></span>
+<span class="line"><span style="--shiki-light:#024C1A;--shiki-dark:#72F088">  "sapling"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: { </span><span style="--shiki-light:#024C1A;--shiki-dark:#72F088">"height"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: </span><span style="--shiki-light:#6E011A;--shiki-light-font-style:italic;--shiki-dark:#FFB1AF;--shiki-dark-font-style:italic">&#x3C;block</span><span style="--shiki-light:#6E011A;--shiki-light-font-style:italic;--shiki-dark:#FFB1AF;--shiki-dark-font-style:italic"> height></span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">, </span><span style="--shiki-light:#024C1A;--shiki-dark:#72F088">"source"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: </span><span style="--shiki-light:#032563;--shiki-dark:#ADDCFF">"configured"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> },</span></span>
+<span class="line"><span style="--shiki-light:#024C1A;--shiki-dark:#72F088">  "orchard"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: { </span><span style="--shiki-light:#024C1A;--shiki-dark:#72F088">"height"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: </span><span style="--shiki-light:#6E011A;--shiki-light-font-style:italic;--shiki-dark:#FFB1AF;--shiki-dark-font-style:italic">&#x3C;block</span><span style="--shiki-light:#6E011A;--shiki-light-font-style:italic;--shiki-dark:#FFB1AF;--shiki-dark-font-style:italic"> height></span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">, </span><span style="--shiki-light:#024C1A;--shiki-dark:#72F088">"source"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">: </span><span style="--shiki-light:#032563;--shiki-dark:#ADDCFF">"configured"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> }</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
+<h2 id="rationale-for-defining-closure-by-what-can-be-spent"><a class="hanchor" href="#rationale-for-defining-closure-by-what-can-be-spent" aria-hidden="true" tabindex="-1">#</a>Rationale for defining closure by what can be spent</h2>
+<p>It is not enough for a note created after the closure to have zero value, even
+if a circuit enforces that. What the circuit constrains is its witness. For the
+note commitment to bind that witness, the commitment scheme must be binding and
+the proving system must be knowledge sound. Neither holds for the old protocol
+against an adversary that can compute discrete logarithms. The recovery
+statements are designed so that both hold against such an adversary, but the
+note that they accept for a commitment could then be a different one, with
+another value. So a note created after the closure must not be spendable at all,
+whatever its value. The argument is given in more detail in <sup><a href="#user-content-fn-pqzcash-closing" id="user-content-fnref-pqzcash-closing" data-footnote-ref="" aria-describedby="footnote-label">29</a></sup>.</p>
+<p>The rules of this proposal ensure that no note created after the closure can be
+spent. In the <em>Sapling pool</em> no such note exists, because Sapling Output
+descriptions are disallowed outright. In the <em>Orchard pool</em>, the rule on anchors
+means that no transaction can refer to a tree that contains such a note.</p>
+<h2 id="rationale-for-relying-on-the-record-after-closure"><a class="hanchor" href="#rationale-for-relying-on-the-record-after-closure" aria-hidden="true" tabindex="-1">#</a>Rationale for relying on the record after closure</h2>
+<p>An adversary who obtains an attack after the closure cannot reinterpret a note
+that is already in the record. Note commitments are not binding against such an
+adversary, so the statements do not rely on the commitment alone. They require
+it to be consistent with the commitment computed deterministically from the note
+plaintext, which is decrypted from the ciphertext at the same leaf with the
+corresponding incoming viewing key.</p>
+<p>After the closure the bytes at each leaf are fixed, so the incoming viewing key
+is the only input to that computation left for the adversary to choose. To
+reinterpret a note, they would need to find another key under which the
+ciphertext decrypts to a plaintext that is consistent with the same note
+commitment. That is infeasible if the first block of the ChaCha20 keystream
+behaves as a random function of the shared key, even though the commitment
+scheme itself is not post-quantum. This argument is not excluded for an
+adversary able to compute discrete logarithms. <sup><a href="#user-content-fn-pqzcash-sapling" id="user-content-fnref-pqzcash-sapling-2" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup>
+<sup><a href="#user-content-fn-pqzcash-orchard" id="user-content-fnref-pqzcash-orchard-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup></p>
+<h2 id="rationale-for-closing-early"><a class="hanchor" href="#rationale-for-closing-early" aria-hidden="true" tabindex="-1">#</a>Rationale for closing early</h2>
+<p>The main argument is given in [Why this should be done early]: the earlier the
+closure, the more convincing the assumption that the record is sound. This
+section gives the other reasons.</p>
+<p>Closure limits the harm that an attack can do before spends are turned off.
+While notes can be created, an adversary can pay others inside the pool with
+counterfeit notes. The total of such claims is not limited by the pool's
+balance, and those who accept them bear the loss. After closure, the only way to
+extract value is to withdraw it, and withdrawals are limited by the pool
+balance.</p>
+<p>Early closure is practical because it does not stop holders from spending. It
+reduces privacy (see [Privacy Implications]) and it requires wallets to be
+updated, but no funds are locked by the consensus rules. It can therefore be
+done ahead of any stronger measure.</p>
+<p>Three further considerations favour acting early.</p>
+<ul>
+<li>The <em>Sapling pool</em> uses significantly different cryptography to the <em>Orchard</em>
+and <em>Ironwood</em> pools: it uses a pairing-friendly curve, BLS12-381, with the
+Groth16 proving system. It is reasonable to believe that there might be
+attacks against pairing-friendly curves, or proving systems that use them,
+that do not apply to <em>Orchard</em> or <em>Ironwood</em>. The possibility of such attacks
+is sufficient reason to consider early closure of the <em>Sapling pool</em>, in
+particular, to note creation. <sup><a href="#user-content-fn-zakura-sapling" id="user-content-fnref-zakura-sapling" data-footnote-ref="" aria-describedby="footnote-label">30</a></sup></li>
+<li>It may be necessary to act at short notice. A network upgrade can take
+significant time to prepare; a pure restriction of the consensus rules can be
+enforced sooner.</li>
+<li>The change affects migration out of both pools (see [Effect on migration]).
+The earlier it is announced, the more funds can be prepared or migrated
+before it takes effect.</li>
+</ul>
+<h2 id="rationale-for-closing-these-pools-before-the-ironwood-pool"><a class="hanchor" href="#rationale-for-closing-these-pools-before-the-ironwood-pool" aria-hidden="true" tabindex="-1">#</a>Rationale for closing these pools before the Ironwood pool</h2>
+<p>This proposal is intended to be used first to close the <em>Sapling pool</em> and the
+<em>Orchard pool</em>, leaving the <em>Ironwood pool</em> open, for the reasons below. It
+defines the rules for the <em>Ironwood pool</em> so that it can be closed in the same
+way later.</p>
+<ul>
+<li>The Sapling protocol has no formalization. It could have vulnerabilities
+apart from attacks that compute discrete logarithms.</li>
+<li>The Orchard protocol is known to have been vulnerable <sup><a href="#user-content-fn-zip-0257" id="user-content-fnref-zip-0257" data-footnote-ref="" aria-describedby="footnote-label">31</a></sup>, so such
+attacks are not the only concern there either.</li>
+<li>The <em>Ironwood pool</em> has been presented to users as the place to hold funds,
+on the strength of its formal verification, and holds far more of them.
+Closing it would be far more disruptive.</li>
+<li>The <em>Ironwood pool</em> has been quantum recoverable from its inception.
+<sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005-2" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> The intention is to keep it as the current pool for an
+<a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded.html">interim post-quantum shielded protocol</a>,
+without creating a new pool. Turning off its pre-quantum protocol is then
+likely to be tied to turning on that protocol.</li>
+<li>The
+<a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/sapling-recovery.html">SaplingToIronwood</a>
+and
+<a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/orchard-recovery.html">OrchardToIronwood</a>
+statements are larger and more complicated than the
+<a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html">corresponding statement</a>
+for the <em>Ironwood pool</em>, because they decrypt a note ciphertext inside the
+circuit. Their security and performance analysis is less advanced. So the
+<em>Sapling pool</em> and the <em>Orchard pool</em> cannot sensibly be used as the <em>Ironwood
+pool</em> will be: all funds need to be moved out of them, and the sooner the
+better.</li>
+<li>The <em>Ironwood pool</em> has a possible route to hardware wallet support, which
+would not be pursued for the Sapling or Orchard protocols.</li>
+<li>Closing these pools separately, in advance of a post-quantum shielded
+protocol, is less risky than doing more at once. It exercises wallet support
+for migration without transfers inside the source pool, which is how
+migration will have to work in any case once those protocols are turned off.</li>
+</ul>
+<h2 id="rationale-for-closure-as-a-step-before-a-freeze"><a class="hanchor" href="#rationale-for-closure-as-a-step-before-a-freeze" aria-hidden="true" tabindex="-1">#</a>Rationale for closure as a step before a freeze</h2>
+<p>A freeze of a pool <sup><a href="#user-content-fn-draft-freeze" id="user-content-fnref-draft-freeze-2" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup> disallows every transaction that uses it. It
+is the response to forged withdrawals, and it implies the rules of this proposal
+for that pool. It also locks its holders' funds, so it is a last resort.</p>
+<p>Closure to note creation costs holders much less, and protects something
+different: the record of who holds funds in the pool, rather than the pool's
+balance. If the two measures were combined, the record would be only as
+trustworthy as the assumption that no adversary had an attack before the
+freeze. That is the time at which an attack is suspected. Taking closure first
+keeps open the option of allowing recovery after a freeze (see
+[Why this should be done early]).</p>
+<h2 id="rationale-for-the-rule-on-orchard-pool-actions"><a class="hanchor" href="#rationale-for-the-rule-on-orchard-pool-actions" aria-hidden="true" tabindex="-1">#</a>Rationale for the rule on <em>Orchard-pool</em> Actions</h2>
+<p>Every Action description contains a note commitment, which consensus appends to
+the note commitment tree whatever the Action's flags. So it is not possible to
+allow spends from the <em>Orchard pool</em> and also stop its tree from changing,
+without changing how treestates are computed.</p>
+<p>Such a change would be observable. The root of the Orchard note commitment tree
+as of each block is recorded in that block's node of the chain history tree
+<sup><a href="#user-content-fn-zip-0221" id="user-content-fnref-zip-0221-2" data-footnote-ref="" aria-describedby="footnote-label">26</a></sup>, which the block header commits to. Nodes that had not adopted the
+change would compute a different root, and would reject the blocks. So it could
+not be deployed as a soft fork.</p>
+<p>Requiring <code>enableOutputs</code> to be 0 is a restriction. The commitments appended
+from block height CLOSED_TO_NOTE_CREATION(Orchard) onward are to notes of zero
+value, and the rule on anchors ensures that no transaction refers to a tree that
+includes them. So they do not matter to a mechanism that uses the tree as of the
+block before CLOSED_TO_NOTE_CREATION(Orchard). That tree is fixed.</p>
+<p>The root recorded in the chain history tree is then the only use that consensus
+makes of the later states of the Orchard note commitment tree. To compute it, a
+node needs the tree's frontier, and nothing else about the note commitments
+appended from block height CLOSED_TO_NOTE_CREATION(Orchard) onward. Wallets do
+not need to track those commitments.</p>
+<p>This is also why a network upgrade that closes the pool can stop appending to
+the tree at no cost; see
+[Rationale for the Orchard note commitment tree after closure].</p>
+<p>Disallowing <em>Orchard-pool</em> Actions entirely would also be a restriction, and
+would stop the tree from changing. It was rejected because it would prevent
+funds from leaving the <em>Orchard pool</em>.</p>
+<h2 id="rationale-for-the-orchard-note-commitment-tree-after-closure"><a class="hanchor" href="#rationale-for-the-orchard-note-commitment-tree-after-closure" aria-hidden="true" tabindex="-1">#</a>Rationale for the Orchard note commitment tree after closure</h2>
+<p>The later states of the tree are used by consensus only for the root recorded in
+the chain history tree, as explained in [Rationale for the rule on
+<em>Orchard-pool</em> Actions]. So a network upgrade that closes the pool can stop
+appending note commitments at no cost, and nodes then do not need to maintain
+the tree's frontier. A soft fork cannot do so, because it cannot change how
+treestates are computed.</p>
+<p>After a soft fork, the tree is left to grow. A later upgrade that stopped it
+would need to discard the commitments appended since closure, or to keep them
+and so leave the tree different from the one that every anchor refers to.
+Neither is worth specifying: when the Orchard protocol is turned off, the tree
+is expected to be discarded and replaced by a rehashed tree of the notes created
+before closure.</p>
+<h2 id="rationale-for-the-rule-on-sapling-outputs"><a class="hanchor" href="#rationale-for-the-rule-on-sapling-outputs" aria-hidden="true" tabindex="-1">#</a>Rationale for the rule on Sapling Outputs</h2>
+<p>The Sapling protocol has no flag corresponding to <code>enableOutputs</code>, and an Output
+description does not reveal the value of its note. So the only restriction that
+ensures no Sapling note of nonzero value is created is to disallow Output
+descriptions.</p>
+<h2 id="rationale-for-not-disallowing-spends"><a class="hanchor" href="#rationale-for-not-disallowing-spends" aria-hidden="true" tabindex="-1">#</a>Rationale for not disallowing spends</h2>
+<p>Disallowing spends is not needed in order to close either pool to note
+creation. Whether and when spending with the existing
+Sapling and Orchard protocols should be disabled is a separate question, which
+depends on how far an attack has progressed and on what recovery mechanism is
+available. The loss that forged spends can cause is bounded by each pool's chain
+value pool balance. <sup><a href="#user-content-fn-zip-0209" id="user-content-fnref-zip-0209-2" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup></p>
+<h2 id="rationale-for-the-rule-on-orchard-anchors"><a class="hanchor" href="#rationale-for-the-rule-on-orchard-anchors" aria-hidden="true" tabindex="-1">#</a>Rationale for the rule on Orchard anchors</h2>
+<p>This rule is what makes the notes created from block height
+CLOSED_TO_NOTE_CREATION(Orchard) onward unspendable, and so it is as much a part
+of closing the pool as the rule on <code>enableOutputs</code>. A note commitment continues
+to be appended to the Orchard note commitment tree for every Action, because a
+soft fork cannot change that. Each is a commitment to a note of zero value,
+which is not enough (see [Rationale for defining closure by what can be spent]).
+Restricting anchors to treestates from before CLOSED_TO_NOTE_CREATION(Orchard)
+means that no transaction can spend any of them.</p>
+<p>It also means that a later mechanism can use, and if necessary rehash, the tree
+only up to the point of closure. Restricting which anchors are valid is itself a
+restriction, so it does not affect deployability as a soft fork.</p>
+<p>An alternative would be to require the anchor to be exactly the root of the tree
+as of the block before CLOSED_TO_NOTE_CREATION(Orchard). That would conflict, in
+the blocks just after closure, with wallets' usual policy of choosing an anchor
+a certain number of blocks back from the chain tip. The rule given allows any
+anchor that was valid before closure.</p>
+<p>No corresponding rule is needed for Sapling anchors. The Sapling note commitment
+tree does not change from block height CLOSED_TO_NOTE_CREATION(Sapling) onward,
+so every Sapling anchor that is valid then already refers to a tree from before
+that height.</p>
+<h2 id="rationale-for-configuration-and-rpc-names"><a class="hanchor" href="#rationale-for-configuration-and-rpc-names" aria-hidden="true" tabindex="-1">#</a>Rationale for configuration and RPC names</h2>
+<p>The names follow those that <code>draft-alchemydc-emergency-shielded-pool-freeze</code>
+<sup><a href="#user-content-fn-draft-freeze" id="user-content-fnref-draft-freeze-3" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup> gives for freeze heights, so that operators configure and check
+a closure in the way that they would a freeze. The key is not in that draft's
+table of freeze heights, because closure is not a freeze: spending from both
+pools remains possible.</p>
+<h1 id="deployment"><a class="hanchor" href="#deployment" aria-hidden="true" tabindex="-1">#</a>Deployment</h1>
+<p>This proposal is not currently scheduled for deployment. It is written so that
+it can be deployed in either of two ways.</p>
+<p><strong>As part of a network upgrade.</strong> CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>), for each pool
+that the upgrade closes, is the activation height of that upgrade on each
+network. If it closes the <em>Orchard pool</em>, the Orchard note commitment tree does
+not change from that height, as specified in [The Orchard note commitment tree
+after closure].</p>
+<p><strong>As a soft fork.</strong> CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>), for each pool closed, is a
+block height announced for each network. The consensus branch ID does not
+change. A block or transaction that satisfies the new rules also satisfies the
+previous ones, so a node that has not adopted the change continues to follow the
+chain as long as a majority of hash power enforces the new rules. Until then,
+such a node may accept blocks that enforcing nodes reject. Block producers need
+to adopt the change by the announced height, and should stop including the
+disallowed transactions somewhat before it.</p>
+<p>In either case, a transaction created before the change that does not satisfy
+the new rules, and has not been mined by the height from which they apply to it,
+becomes invalid.</p>
+<p>A soft-fork deployment is intended to use a mechanism from
+<code>draft-alchemydc-emergency-shielded-pool-freeze</code> <sup><a href="#user-content-fn-draft-freeze" id="user-content-fnref-draft-freeze-4" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>. That mechanism
+is for a height that an announcement assigns, and the draft extends it to rules
+that other ZIPs define. <sup><a href="#user-content-fn-draft-freeze-other-rules-deployed-by-this-mechanism" id="user-content-fnref-draft-freeze-other-rules-deployed-by-this-mechanism-2" data-footnote-ref="" aria-describedby="footnote-label">28</a></sup>
+Each CLOSED_TO_NOTE_CREATION(<math><mi>P</mi></math>) is then a height that an announcement assigns,
+and the rules that it brings into force are those of [Consensus rules] for <math><mi>P</mi><mtext>.</mtext></math>
+The mechanism provides configured and built-in heights, authenticated
+announcements, checks at startup, persistence across network upgrades, and a way
+to retry a height that was not enforced.</p>
+<p>That mechanism's rules about checkpoints matter here as they do for a freeze. A
+full validator does not apply transaction rules to a block that it verifies
+against a checkpoint. So a checkpoint at or above that height, in software that
+does not yet enforce the rules of [Consensus rules], would let through blocks
+that violate them. A release therefore does not include such a checkpoint until
+closure has been enforced.</p>
+<p>So that a soft-fork deployment is possible at short notice, it would be useful
+for node implementations to support these rules in advance, disabled by default
+and enabled by setting the height.</p>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
+<p>TBD.</p>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0200">
+<p><a href="/zip/200/">ZIP 200: Network Upgrade Mechanism</a> <a href="#user-content-fnref-zip-0200" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf">Zcash Protocol Specification, Version 2026.9.1 [NU7] or later</a> <a href="#user-content-fnref-protocol" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-protocol-2" data-footnote-backref="" aria-label="Back to reference 3-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-networks">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#networks">Zcash Protocol Specification, Version 2026.9.1 [NU7]. Section 3.12: Mainnet and Testnet</a> <a href="#user-content-fnref-protocol-networks" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0229">
+<p><a href="/zip/229/">ZIP 229: Version 6 Transaction Format</a> <a href="#user-content-fnref-zip-0229" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0229-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0229-3" data-footnote-backref="" aria-label="Back to reference 5-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0258">
+<p><a href="/zip/258/">ZIP 258: Deployment of the NU6.3 Network Upgrade</a> <a href="#user-content-fnref-zip-0258" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0280">
+<p><a href="/zip/280/">ZIP 280: Deployment of the NU8 Network Upgrade</a> <a href="#user-content-fnref-zip-0280" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2005">
+<p><a href="/zip/2005/">ZIP 2005: Ironwood Quantum Recoverability</a> <a href="#user-content-fnref-zip-2005" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-2005-2" data-footnote-backref="" aria-label="Back to reference 8-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-pqzcash-sapling">
+<p><a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/sapling-recovery.html">Post-Quantum Zcash: The SaplingToIronwood Statement</a> <a href="#user-content-fnref-pqzcash-sapling" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-pqzcash-sapling-2" data-footnote-backref="" aria-label="Back to reference 9-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-pqzcash-orchard">
+<p><a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/orchard-recovery.html">Post-Quantum Zcash: The OrchardToIronwood Statement</a> <a href="#user-content-fnref-pqzcash-orchard" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-pqzcash-orchard-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0211">
+<p><a href="/zip/211/">ZIP 211: Disabling Addition of New Value to the Sprout Chain Value Pool</a> <a href="#user-content-fnref-zip-0211" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2006">
+<p><a href="/zip/2006/">ZIP 2006: Restricting Transfers into the Orchard Pool</a> <a href="#user-content-fnref-zip-2006" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0219">
+<p><a href="/zip/219/">ZIP 219: Disabling Addition of New Value to the Sapling Chain Value Pool</a> <a href="#user-content-fnref-zip-0219" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0219-2" data-footnote-backref="" aria-label="Back to reference 13-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0219-3" data-footnote-backref="" aria-label="Back to reference 13-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0219-4" data-footnote-backref="" aria-label="Back to reference 13-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0209">
+<p><a href="/zip/209/">ZIP 209: Prohibit Out-of-Range Chain Value Pool Balances</a> <a href="#user-content-fnref-zip-0209" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0209-2" data-footnote-backref="" aria-label="Back to reference 14-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-draft-freeze">
+<p><a href="https://github.com/zcash/zips/pull/1540">Draft ZIP: Emergency Freeze of Shielded Pools</a> <a href="#user-content-fnref-draft-freeze" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-draft-freeze-2" data-footnote-backref="" aria-label="Back to reference 15-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-draft-freeze-3" data-footnote-backref="" aria-label="Back to reference 15-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-draft-freeze-4" data-footnote-backref="" aria-label="Back to reference 15-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0308">
+<p><a href="/zip/308/">ZIP 308: Sprout to Sapling Migration</a> <a href="#user-content-fnref-zip-0308" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0318">
+<p><a href="/zip/318/">ZIP 318: Orchard to Ironwood Migration</a> <a href="#user-content-fnref-zip-0318" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0318-2" data-footnote-backref="" aria-label="Back to reference 17-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0318-3" data-footnote-backref="" aria-label="Back to reference 17-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0225">
+<p><a href="/zip/225/">ZIP 225: Version 5 Transaction Format</a> <a href="#user-content-fnref-zip-0225" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0225-2" data-footnote-backref="" aria-label="Back to reference 18-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 19-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 19-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-actions">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#actions">Zcash Protocol Specification, Version 2026.9.1 [NU7]. Section 3.7: Action Transfers and their Descriptions</a> <a href="#user-content-fnref-protocol-actions" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-protocol-actions-2" data-footnote-backref="" aria-label="Back to reference 20-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-transactions">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#transactions">Zcash Protocol Specification, Version 2026.9.1 [NU7]. Section 3.4: Transactions and Treestates</a> <a href="#user-content-fnref-protocol-transactions" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-notecommitmenttrees">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#notecommitmenttrees">Zcash Protocol Specification, Version 2026.9.1 [NU7]. Section 3.8: Note Commitment Trees</a> <a href="#user-content-fnref-protocol-notecommitmenttrees" data-footnote-backref="" aria-label="Back to reference 22" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-txnconsensus">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#txnconsensus">Zcash Protocol Specification, Version 2026.9.1 [NU7]. Section 7.1.2: Transaction Consensus Rules</a> <a href="#user-content-fnref-protocol-txnconsensus" data-footnote-backref="" aria-label="Back to reference 23" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0273">
+<p><a href="/zip/273/">ZIP 273: Post-Quantum Transparent Protocol</a> <a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 24" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0233">
+<p><a href="/zip/233/">ZIP 233: Network Sustainability Mechanism: Removing Funds From Circulation</a> <a href="#user-content-fnref-zip-0233" data-footnote-backref="" aria-label="Back to reference 25" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0221">
+<p><a href="/zip/221/">ZIP 221: FlyClient - Consensus-Layer Changes</a> <a href="#user-content-fnref-zip-0221" data-footnote-backref="" aria-label="Back to reference 26" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0221-2" data-footnote-backref="" aria-label="Back to reference 26-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0316">
+<p><a href="/zip/316/">ZIP 316: Unified Addresses and Unified Viewing Keys</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 27" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-draft-freeze-other-rules-deployed-by-this-mechanism">
+<p><a href="https://github.com/zcash/zips/pull/1540">Draft ZIP: Emergency Freeze of Shielded Pools. Section: Other rules deployed by this mechanism</a> <a href="#user-content-fnref-draft-freeze-other-rules-deployed-by-this-mechanism" data-footnote-backref="" aria-label="Back to reference 28" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-draft-freeze-other-rules-deployed-by-this-mechanism-2" data-footnote-backref="" aria-label="Back to reference 28-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-pqzcash-closing">
+<p><a href="https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/toironwood-security.html#what-closing-a-pool-has-to-mean">Post-Quantum Zcash: A sketch of the security argument for the ToIronwood statements. Section: What closing a pool has to mean</a> <a href="#user-content-fnref-pqzcash-closing" data-footnote-backref="" aria-label="Back to reference 29" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zakura-sapling">
+<p><a href="https://forum.zcashcommunity.com/t/riemann-is-solved-zcash-adapts/59672">Zakura, 26 November, 2026. “Riemann is solved. Zcash adapts.” (repost to the Zcash Community Forum)</a> <a href="#user-content-fnref-zakura-sapling" data-footnote-backref="" aria-label="Back to reference 30" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0257">
+<p><a href="/zip/257/">ZIP 257: Deployment of the Orchard Temporary Vulnerability Mitigation and NU6.2 Network Upgrade</a> <a href="#user-content-fnref-zip-0257" data-footnote-backref="" aria-label="Back to reference 31" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
