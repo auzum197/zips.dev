@@ -143,11 +143,13 @@ authenticated block header and transaction inclusion proofs.</li>
 <code>lightwallet-protocol</code> v0.6.0.</p>
 <p>Servers supporting these extensions target ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-5" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup> v7
 transactions with <code>nVersionGroupId = 0x8787A320</code> and the ZIP 273
-<sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-6" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> PQ transparent bundle layout. If a server maintains a
-persistent compact-block cache that was populated before PQ fields were
-extracted, the server MUST rebuild that cache before advertising
-<code>pqCompactSupport = true</code>, or else keep <code>pqCompactSupport = false</code> and
-reject <code>PQ_TRANSPARENT</code> requests.</p>
+<sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-6" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> PQ transparent bundle layout. Before advertising
+<code>pqCompactSupport = true</code>, a server MUST ensure that every served height
+where v7 PQ transactions can occur has complete PQ compact data (for
+example, by rebuilding affected heights in a persistent cache while
+retaining valid pre-NU8 blocks, or by extracting PQ data on demand).
+Otherwise, the server MUST keep <code>pqCompactSupport = false</code> and reject
+<code>PQ_TRANSPARENT</code> requests.</p>
 <h2 id="capability-discovery"><a class="hanchor" href="#capability-discovery" aria-hidden="true" tabindex="-1">#</a>Capability Discovery</h2>
 <p><code>LightdInfo</code> in <code>service.proto</code> adds fields <code>19</code> and <code>20</code>:</p>
 <pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> LightdInfo</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
@@ -158,15 +160,15 @@ reject <code>PQ_TRANSPARENT</code> requests.</p>
 <ul>
 <li>A server MUST set <code>pqTransparentSupport</code> (field <code>19</code>) to <code>true</code> if and
 only if its transparent address RPCs accept valid PQ lookup addresses for
-the active network and populate <code>GetAddressUtxosReply.pq</code> (field <code>7</code>) for
-PQ coins.</li>
+the active network, index at least ZIP 273 format <code>0</code> / scheme <code>1</code>
+(Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>) outputs and spends, and populate
+<code>GetAddressUtxosReply.pq</code> (field <code>7</code>) for PQ coins.</li>
 <li>A server MUST set <code>pqCompactSupport</code> (field <code>20</code>) to <code>true</code> if and only
 if <code>GetBlock</code>, <code>GetBlockRange</code>, and <code>GetMempoolTx</code> extract and serve
 <code>CompactTx.pqVin</code> and <code>CompactTx.pqVout</code> for all v7 transactions in the
 served chain and mempool.</li>
 <li><code>lightwalletProtocolVersion</code> (field <code>18</code>) SHOULD report the version of
-<code>lightwallet-protocol</code> served by the instance once a release containing
-these extensions is tagged.</li>
+<code>lightwallet-protocol</code> served by the instance (such as <code>"v0.7.0"</code>).</li>
 <li><code>chainName</code> (field <code>4</code>) SHOULD identify the served network (<code>"main"</code> for
 Mainnet, <code>"test"</code> for Testnet). Implementations serving Regtest commonly
 report <code>"test"</code> (matching Zebra, Zakura, and <code>service.proto</code>) or
@@ -199,7 +201,7 @@ transparent bundle has <math><mi>n</mi></math> legacy transparent outputs:</p>
 <li><code>format</code> (field <code>2</code>) MUST be the output's 1-byte <code>format</code> value (<code>0</code> for
 ZIP 273 format 0).</li>
 <li><code>scheme</code> (field <code>3</code>) MUST be the output's 1-byte <code>scheme</code> value (<code>1</code> for
-Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-2" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> in format 0).</li>
+Bonsai <sup><a href="#user-content-fn-zip-0274" id="user-content-fnref-zip-0274-3" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup> in format 0).</li>
 <li><code>commitment</code> (field <code>4</code>) MUST be the raw commitment bytes from the
 output, as defined in ZIP 273 <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-8" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>.</li>
 <li><code>index</code> (field <code>5</code>) MUST be the shared outpoint index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mtext>.</mtext></mrow></math> The server
@@ -329,8 +331,22 @@ exclude mempool transactions.</p>
 MUST return, once each, every mined transaction in the requested block
 range that creates an output to the receiver or spends an output previously
 created to it, even when the creating transaction is outside the requested
-range. A server that cannot return a complete answer for the requested
-range MUST fail rather than return a partial result.</p>
+range.</p>
+<ul>
+<li>When <code>range.end</code> specifies an explicit height <math><mrow><mi>H</mi><mo>></mo><mn>0</mn><mtext>,</mtext></mrow></math> a successful
+(<code>OK</code>) response MUST reflect complete address-index coverage through <math><mi>H</mi></math>
+on a single coherent chain. If the server's index lags behind <math><mi>H</mi></math> or a
+reorganization prevents a coherent answer across the requested range, the
+server MUST fail the RPC rather than silently shorten the range. This
+applies even when zero transactions match the receiver.</li>
+<li>When <code>range.end</code> is omitted or has height <code>0</code>, the server MUST treat its
+current indexed tip height as the upper bound and return a coherent
+answer through that tip (failing if a reorganization invalidates the
+stream before completion).</li>
+<li>A stream that terminates with an RPC error after delivering one or more
+messages is incomplete; clients MUST wait for final <code>OK</code> and verify the
+end block against the intended chain before recording discovery coverage.</li>
+</ul>
 <p>Multi-address requests (<code>AddressList</code>, <code>GetTaddressBalanceStream</code>, and
 <code>GetAddressUtxosArg</code>) MAY mix legacy t-addresses and PQ lookup addresses in
 one call. Servers MUST return the combined balance or union of UTXOs across
@@ -459,26 +475,50 @@ rather than wrap.</li>
 defaults on the wire, clients MUST identify PQ coins by checking message
 presence of <code>GetAddressUtxosReply.pq</code> (with empty <code>script</code>), and MUST NOT
 test <code>pq.format != 0</code>.</p>
-<h2 id="client-synchronization"><a class="hanchor" href="#client-synchronization" aria-hidden="true" tabindex="-1">#</a>Client Synchronization</h2>
-<p>A wallet tracking PQ transparent funds MAY use either discovery path:</p>
+<p>Clients MUST reject contradictory or malformed <code>GetAddressUtxosReply</code>
+entries rather than credit them, including any entry where:</p>
 <ul>
-<li>Request <code>PoolType.PQ_TRANSPARENT</code> in <code>GetBlockRange</code> (and optionally
-<code>GetMempoolTx</code>) after confirming <code>LightdInfo.pqCompactSupport == true</code>,
-match <code>CompactPqTxOut.(format, scheme, commitment)</code> against its watched
-receivers (ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-4" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>), and match spends via <code>CompactTx.pqVin</code>
-against tracked <code>(txid, index)</code> outpoints.</li>
-<li>Call <code>GetTaddressTransactions</code> (and optionally <code>GetAddressUtxos</code> or
-<code>GetAddressUtxosStream</code>) with canonical PQ lookup addresses after
-confirming <code>LightdInfo.pqTransparentSupport == true</code>, parsing returned v7
+<li><code>pq</code> is present and <code>script</code> is nonempty;</li>
+<li><code>pq</code> is present and <code>pq.format > 255</code> or <code>pq.scheme > 255</code>;</li>
+<li><code>pq</code> is present with <code>pq.format == 0</code> and <code>pq.commitment</code> is not 32
+bytes; or</li>
+<li><code>valueZat &#x3C; 0</code>, <code>valueZat</code> <math><mrow><mo>></mo><mn>21,000,000</mn><mo>×</mo><msup><mn>10</mn><mn>8</mn></msup></mrow></math> (<code>MAX_MONEY</code>),
+or <code>index &#x3C; 0</code>.</li>
+</ul>
+<h2 id="client-synchronization"><a class="hanchor" href="#client-synchronization" aria-hidden="true" tabindex="-1">#</a>Client Synchronization</h2>
+<p>A wallet tracking PQ transparent funds MAY establish historical discovery
+coverage through either path:</p>
+<ul>
+<li>Request <code>PoolType.PQ_TRANSPARENT</code> in <code>GetBlockRange</code> after confirming
+<code>LightdInfo.pqCompactSupport == true</code>, match
+<code>CompactPqTxOut.(format, scheme, commitment)</code> against watched receivers
+(ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-4" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>), and match spends via <code>CompactTx.pqVin</code> against
+tracked <code>(txid, index)</code> outpoints.</li>
+<li>Call <code>GetTaddressTransactions</code> with canonical PQ lookup addresses and an
+explicit end height <math><mi>H</mi></math> after confirming
+<code>LightdInfo.pqTransparentSupport == true</code>, parsing returned v7
 transactions to record both receipts and spends.</li>
 </ul>
-<p>In either path, a client SHOULD pin one end height and block hash for all
-receiver reads in a pass, stage receipts and spends independently of
-response order, confirm that the block hash at that height has not changed
-before recording coverage, and rewind coverage affected by a later
-reorganization. Under ZIP 333 <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-5" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, a receiver window advances on a
-settled receipt even if that output is later spent, so an empty UTXO set
-alone cannot distinguish an unused receiver from a fully spent one.</p>
+<p>In either path, a client MUST wait for final gRPC <code>OK</code>, stage receipts and
+spends independently of response order, verify that the end block at <math><mi>H</mi></math>
+still lies on the intended chain before recording coverage through <math><mi>H</mi><mtext>,</mtext></math>
+discard incomplete streams that fail mid-transfer, and rewind coverage
+affected by a later reorganization.</p>
+<p><code>GetAddressUtxos</code>, <code>GetAddressUtxosStream</code>, <code>GetTaddressBalance</code>, and
+<code>GetTaddressBalanceStream</code> carry no as-of block height or snapshot
+selector. The chain can advance to <math><mrow><mi>H</mi><mo>+</mo><mn>1</mn></mrow></math> and spend an output between
+calls without changing the block hash at <math><mi>H</mi><mtext>,</mtext></math> so rechecking the hash at <math><mi>H</mi></math>
+does not make those responses a snapshot at <math><mi>H</mi><mtext>.</mtext></math> Clients MUST treat UTXO
+and balance results as live observations and MUST NOT rely on them alone to
+establish historical discovery coverage.</p>
+<p>Under ZIP 333's Initial Restrictions <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-5" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, the external window is
+fixed at <math><mrow><mo form="prefix" stretchy="false">[</mo><mn>0</mn><mo separator="true">,</mo><mn>1</mn><mo form="postfix" stretchy="false">)</mo></mrow></math> with no internal window, and settled payments do not
+advance it. When sliding-window discovery is used (for example, during
+recovery of accounts created under an earlier draft as described in ZIP 333
+Deployment <sup><a href="#user-content-fn-zip-0333" id="user-content-fnref-zip-0333-6" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, or under a future revision that lifts the initial
+restrictions), the window advances on settled receipts even if those
+outputs are later spent, so an empty UTXO set alone cannot distinguish an
+unused receiver from a fully spent one.</p>
 <h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
 <ul>
 <li><strong>Separate <code>pqCompactSupport</code> and <code>pqTransparentSupport</code> flags.</strong> A
@@ -521,33 +561,38 @@ Address Expiry metadata).</li>
 <li>Error precedence (<code>INVALID_ARGUMENT</code> over <code>UNIMPLEMENTED</code>) with valid PQ
 and malformed addresses in both orders, including client-streamed
 <code>GetTaddressBalanceStream</code>.</li>
+<li><code>GetTaddressTransactions</code> against an address index lagging behind an
+explicit end height <math><mi>H</mi></math> (including when zero transactions match),
+failing rather than returning an empty <code>OK</code> stream.</li>
+<li>A reorganization mid-stream during <code>GetTaddressTransactions</code> or
+<code>GetBlockRange</code>, and a partial stream that fails after delivering rows.</li>
+<li>A PQ output created at or before <math><mi>H</mi></math> and spent at <math><mrow><mi>H</mi><mo>+</mo><mn>1</mn></mrow></math> between
+history and UTXO/balance calls, confirming that historical coverage
+remains separated from live UTXO observations.</li>
 </ul>
 <h1 id="open-questions"><a class="hanchor" href="#open-questions" aria-hidden="true" tabindex="-1">#</a>Open questions</h1>
 <ul>
 <li>Assign a new 300-series ZIP number linked from the ZIP 307 cleanup pull
 request (<code>zcash/zips#1202</code> <sup><a href="#user-content-fn-zips-pr-1202" id="user-content-fnref-zips-pr-1202" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>), rather than folding these
 extensions into ZIP 307 directly.</li>
-<li>Wire <code>LightdInfo.pqCompactSupport</code> (field <code>20</code>, added in
-<code>zcash/lightwallet-protocol#39</code> <sup><a href="#user-content-fn-lwp-pr-39" id="user-content-fnref-lwp-pr-39" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> and <code>v0.7.0-pq.1</code>) into
-server implementations.</li>
 <li>Coordinate mixed legacy and PQ pagination in <code>GetAddressUtxos</code> and
 <code>GetAddressUtxosStream</code> with draft <code>zcash/lightwallet-protocol#36</code>
-<sup><a href="#user-content-fn-lwp-pr-36" id="user-content-fnref-lwp-pr-36" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> (applying complete-height pagination once to the
+<sup><a href="#user-content-fn-lwp-pr-36" id="user-content-fnref-lwp-pr-36" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> (applying complete-height pagination once to the
 deduplicated union across all supplied addresses in both unary and
 streaming forms).</li>
 </ul>
 <h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
 <ul>
-<li>Protobuf schema: <code>zcash/lightwallet-protocol#39</code> <sup><a href="#user-content-fn-lwp-pr-39" id="user-content-fnref-lwp-pr-39-2" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> (<code>a6adce6</code>),
-tagged in the <code>zcashlabs</code> fork as
-<a href="https://github.com/zcashlabs/lightwallet-protocol/releases/tag/v0.7.0-pq.1">https://github.com/zcashlabs/lightwallet-protocol/releases/tag/v0.7.0-pq.1</a>
-(<code>8be776d</code>)</li>
-<li><code>lightwalletd</code>: <a href="https://github.com/zcashlabs/lightwalletd">https://github.com/zcashlabs/lightwalletd</a> (<code>71e29867</code>,
-compact PQ and address-indexed PQ profiles)</li>
-<li><code>ztreamer</code>: <a href="https://github.com/zcashlabs/ztreamer">https://github.com/zcashlabs/ztreamer</a> (<code>4f541e86</code>,
-address-indexed PQ profile)</li>
-<li><code>zinder</code>: <a href="https://github.com/ZcashFoundation/zinder">https://github.com/ZcashFoundation/zinder</a> (<code>d663d116</code>,
-address-indexed PQ profile)</li>
+<li>Protobuf schema: <code>zcash/lightwallet-protocol</code> <code>v0.7.0</code> <sup><a href="#user-content-fn-lwp-v0.7.0" id="user-content-fnref-lwp-v0.7.0" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup>
+(<code>f9394119</code>)</li>
+<li><code>lightwalletd</code>: <code>zcash/lightwalletd</code> <code>v0.7.0</code> <sup><a href="#user-content-fn-lightwalletd-v0.7.0" id="user-content-fnref-lightwalletd-v0.7.0" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>
+(compact PQ and address-indexed PQ profiles)</li>
+<li><code>ztreamer</code>: <a href="https://github.com/zcashlabs/ztreamer">https://github.com/zcashlabs/ztreamer</a> (address-indexed PQ
+profile, plus opt-in on-demand compact PQ support in
+<a href="https://github.com/zcashlabs/ztreamer/pull/449">https://github.com/zcashlabs/ztreamer/pull/449</a>, <code>7264520e</code>)</li>
+<li><code>zinder</code>: <a href="https://github.com/ZcashFoundation/zinder">https://github.com/ZcashFoundation/zinder</a> (address-indexed PQ
+profile, plus schedule-gated compact PQ support in
+<a href="https://github.com/ZcashFoundation/zinder/pull/1337">https://github.com/ZcashFoundation/zinder/pull/1337</a>, <code>93658874</code>)</li>
 <li>Wallet library integration:
 <a href="https://github.com/zakura-core/wallet-libraries/pull/471">https://github.com/zakura-core/wallet-libraries/pull/471</a> (<code>8e368274</code>,
 client address-indexed PQ discovery)</li>
@@ -568,7 +613,7 @@ client address-indexed PQ discovery)</li>
 <p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 4-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 4-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0248-4" data-footnote-backref="" aria-label="Back to reference 4-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0248-5" data-footnote-backref="" aria-label="Back to reference 4-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0248-6" data-footnote-backref="" aria-label="Back to reference 4-6" class="data-footnote-backref">↩<sup>6</sup></a></p>
 </li>
 <li id="user-content-fn-zip-0273">
-<p><a href="https://github.com/zcash/zips/pull/1518">ZIP 273: Post-Quantum Transparent Protocol (Draft PR #1518)</a> <a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0273-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0273-3" data-footnote-backref="" aria-label="Back to reference 5-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0273-4" data-footnote-backref="" aria-label="Back to reference 5-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0273-5" data-footnote-backref="" aria-label="Back to reference 5-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0273-6" data-footnote-backref="" aria-label="Back to reference 5-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0273-7" data-footnote-backref="" aria-label="Back to reference 5-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-zip-0273-8" data-footnote-backref="" aria-label="Back to reference 5-8" class="data-footnote-backref">↩<sup>8</sup></a> <a href="#user-content-fnref-zip-0273-9" data-footnote-backref="" aria-label="Back to reference 5-9" class="data-footnote-backref">↩<sup>9</sup></a> <a href="#user-content-fnref-zip-0273-10" data-footnote-backref="" aria-label="Back to reference 5-10" class="data-footnote-backref">↩<sup>10</sup></a> <a href="#user-content-fnref-zip-0273-11" data-footnote-backref="" aria-label="Back to reference 5-11" class="data-footnote-backref">↩<sup>11</sup></a> <a href="#user-content-fnref-zip-0273-12" data-footnote-backref="" aria-label="Back to reference 5-12" class="data-footnote-backref">↩<sup>12</sup></a> <a href="#user-content-fnref-zip-0273-13" data-footnote-backref="" aria-label="Back to reference 5-13" class="data-footnote-backref">↩<sup>13</sup></a></p>
+<p><a href="/zip/273/">ZIP 273: Post-Quantum Transparent Protocol</a> <a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0273-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0273-3" data-footnote-backref="" aria-label="Back to reference 5-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0273-4" data-footnote-backref="" aria-label="Back to reference 5-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0273-5" data-footnote-backref="" aria-label="Back to reference 5-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0273-6" data-footnote-backref="" aria-label="Back to reference 5-6" class="data-footnote-backref">↩<sup>6</sup></a> <a href="#user-content-fnref-zip-0273-7" data-footnote-backref="" aria-label="Back to reference 5-7" class="data-footnote-backref">↩<sup>7</sup></a> <a href="#user-content-fnref-zip-0273-8" data-footnote-backref="" aria-label="Back to reference 5-8" class="data-footnote-backref">↩<sup>8</sup></a> <a href="#user-content-fnref-zip-0273-9" data-footnote-backref="" aria-label="Back to reference 5-9" class="data-footnote-backref">↩<sup>9</sup></a> <a href="#user-content-fnref-zip-0273-10" data-footnote-backref="" aria-label="Back to reference 5-10" class="data-footnote-backref">↩<sup>10</sup></a> <a href="#user-content-fnref-zip-0273-11" data-footnote-backref="" aria-label="Back to reference 5-11" class="data-footnote-backref">↩<sup>11</sup></a> <a href="#user-content-fnref-zip-0273-12" data-footnote-backref="" aria-label="Back to reference 5-12" class="data-footnote-backref">↩<sup>12</sup></a> <a href="#user-content-fnref-zip-0273-13" data-footnote-backref="" aria-label="Back to reference 5-13" class="data-footnote-backref">↩<sup>13</sup></a></p>
 </li>
 <li id="user-content-fn-zip-0316">
 <p><a href="/zip/316/">ZIP 316: Unified Addresses and Unified Viewing Keys</a> <a href="#user-content-fnref-zip-0316" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0316-2" data-footnote-backref="" aria-label="Back to reference 6-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
@@ -583,19 +628,22 @@ client address-indexed PQ discovery)</li>
 <p><a href="/zip/280/">ZIP 280: Deployment of the NU8 Network Upgrade</a> <a href="#user-content-fnref-zip-0280" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
 </li>
 <li id="user-content-fn-zip-0333">
-<p><a href="https://github.com/zcash/zips/pull/1521">ZIP 333: Post-Quantum Transparent Key and Address Derivation (Draft PR #1521)</a> <a href="#user-content-fnref-zip-0333" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0333-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0333-3" data-footnote-backref="" aria-label="Back to reference 10-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0333-4" data-footnote-backref="" aria-label="Back to reference 10-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0333-5" data-footnote-backref="" aria-label="Back to reference 10-5" class="data-footnote-backref">↩<sup>5</sup></a></p>
+<p><a href="/zip/333/">ZIP 333: Post-Quantum Transparent Key and Address Derivation</a> <a href="#user-content-fnref-zip-0333" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0333-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0333-3" data-footnote-backref="" aria-label="Back to reference 10-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0333-4" data-footnote-backref="" aria-label="Back to reference 10-4" class="data-footnote-backref">↩<sup>4</sup></a> <a href="#user-content-fnref-zip-0333-5" data-footnote-backref="" aria-label="Back to reference 10-5" class="data-footnote-backref">↩<sup>5</sup></a> <a href="#user-content-fnref-zip-0333-6" data-footnote-backref="" aria-label="Back to reference 10-6" class="data-footnote-backref">↩<sup>6</sup></a></p>
 </li>
 <li id="user-content-fn-zip-0274">
-<p><a href="https://github.com/zcash/zips/pull/1520">ZIP 274: Bonsai: A Post-Quantum Transparent Signature Scheme (Draft PR #1520)</a> <a href="#user-content-fnref-zip-0274" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0274-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+<p><a href="/zip/274/">ZIP 274: Bonsai: A Post-Quantum Transparent Signature Scheme</a> <a href="#user-content-fnref-zip-0274" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0274-2" data-footnote-backref="" aria-label="Back to reference 11-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0274-3" data-footnote-backref="" aria-label="Back to reference 11-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
 </li>
 <li id="user-content-fn-zips-pr-1202">
 <p><a href="https://github.com/zcash/zips/pull/1202">zcash/zips PR #1202: Update out-of-date light client protocol definition (ZIP 307)</a> <a href="#user-content-fnref-zips-pr-1202" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
 </li>
-<li id="user-content-fn-lwp-pr-39">
-<p><a href="https://github.com/zcash/lightwallet-protocol/pull/39">lightwallet-protocol PR #39: Add post-quantum transparent compact fields, capability bit, and PQ addresses</a> <a href="#user-content-fnref-lwp-pr-39" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-lwp-pr-39-2" data-footnote-backref="" aria-label="Back to reference 13-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
-</li>
 <li id="user-content-fn-lwp-pr-36">
-<p><a href="https://github.com/zcash/lightwallet-protocol/pull/36">lightwallet-protocol PR #36: Document GetAddressUtxos paging: end pages on a complete height</a> <a href="#user-content-fnref-lwp-pr-36" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+<p><a href="https://github.com/zcash/lightwallet-protocol/pull/36">lightwallet-protocol PR #36: Document GetAddressUtxos paging: end pages on a complete height</a> <a href="#user-content-fnref-lwp-pr-36" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-lwp-v0.7.0">
+<p><a href="https://github.com/zcash/lightwallet-protocol/tree/v0.7.0/walletrpc">lightwallet-protocol v0.7.0</a> <a href="#user-content-fnref-lwp-v0.7.0" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-lightwalletd-v0.7.0">
+<p><a href="https://github.com/zcash/lightwalletd/releases/tag/v0.7.0">zcash/lightwalletd v0.7.0</a> <a href="#user-content-fnref-lightwalletd-v0.7.0" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
 </li>
 </ol>
 </section>
