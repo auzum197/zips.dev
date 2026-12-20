@@ -1,0 +1,796 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT" and "SHOULD" in this document are to be
+interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only when, they appear
+in all capitals.</p>
+<p>This ZIP uses the v7 transaction terminology of ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>.
+An <strong>Action</strong> is an Ironwood Action unless otherwise stated. An <strong>opaque payload</strong>
+is a byte string associated with one Action. Consensus checks
+its framing and commitment. Wallet protocols determine its meaning.
+<code>compactSize</code> denotes the canonical unsigned integer encoding in ZIP 248.
+Byte strings in examples are hexadecimal.</p>
+<p><strong>Discovery metadata</strong> is optional data in an opaque payload that helps a recipient’s wallet
+find incoming payments. Wallets may use this metadata with private information retrieval
+(PIR) to query a payment index privately. For example, 32 bytes of discovery metadata may
+consist of a 16-byte discovery tag and a 16-byte encrypted recovery hint. Wallet standards
+define the format and length of this metadata.</p>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>This ZIP proposes a new Ironwood bundle variant that allows senders to attach a bounded,
+opaque payload to each Action. The primary applications are post-quantum note encryption and
+payment discovery.</p>
+<p>Post-quantum key exchange mechanisms and payment discovery protocols have different data
+requirements and may evolve independently. The proposed encoding accommodates both
+Xiphos-768 and ML-KEM-768, as well as protocols that require additional discovery
+information alongside their ciphertexts.</p>
+<p>Each payload may contain up to 2,048 bytes. All payloads within a bundle have the same
+length, which is encoded once.</p>
+<p>This proposal focuses on consensus, enforcing encoding, size bounds, cryptographic
+commitments, and the association between payloads and Actions. The wallet specification is
+reserved for a future proposal that will also select the key exchange protocol.</p>
+<p>The existing Action and authorizing data encodings remain unchanged. The bundle variant,
+common length and payload bytes are public. This ZIP does not itself provide post-quantum
+confidentiality.</p>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>An adversary who knows a shielded receiver address can retain encrypted notes published
+on-chain today and decrypt them in the future using a sufficiently powerful quantum
+computer. This is known as a “harvest now, decrypt later” attack. While ZIP 2005 <sup><a href="#user-content-fn-zip-2005" id="user-content-fnref-zip-2005" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>
+addressed quantum recoverability of Ironwood funds, it left note confidentiality unchanged.</p>
+<p>This proposal aims to establish the consensus foundation for a hybrid key exchange while
+leaving the specific protocol choice to the wallet.</p>
+<p>Post-quantum key exchange introduces additional data that the sender must make available to
+an offline recipient. The amount of data depends on the choice of key exchange and payment
+discovery protocol.</p>
+<p>For example, ML-KEM-768 produces a 1,088-byte ciphertext <sup><a href="#user-content-fn-fips203" id="user-content-fnref-fips203" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. A payment discovery
+protocol that attaches 32 bytes of discovery metadata would require 1,120 bytes. Other
+constructions may have different requirements.</p>
+<p>We propose defining a common encoding for this data while leaving the choice of protocol to
+wallet standards. This lets wallets adopt new payment protocols without requiring a network
+upgrade, provided they stay within the consensus constraints.</p>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<p>The bundle variant, payload length and payload contents are publicly observable. Although
+the encoding introduces no explicit protocol identifier, differences in payload lengths or
+contents may reveal the payment protocol or wallet software used to construct a transaction,
+reducing the effective anonymity set.</p>
+<p>Within a bundle, payload lengths do not reveal which Actions carry real payments.</p>
+<p>This proposal does not provide post-quantum confidentiality. The privacy properties of
+individual encryption and payment discovery protocols require separate analysis.</p>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>Define a new Ironwood bundle variant, the encoding and size bounds of opaque payloads, and
+their commitment to the transaction identifier and signature digests.</li>
+<li>Extend ZIP 317 <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> to account for the additional data carried by opaque payloads.</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<p>Wallet standards define the encryption scheme, key encapsulation mechanism (KEM), key
+derivation, address or receiver format, tag or hint format, scanning method, PIR protocol
+and any wallet type-code registry.</p>
+<h1 id="non-normative-description"><a class="hanchor" href="#non-normative-description" aria-hidden="true" tabindex="-1">#</a>Non-normative description</h1>
+<h2 id="shielded-key-exchange"><a class="hanchor" href="#shielded-key-exchange" aria-hidden="true" tabindex="-1">#</a>Shielded key exchange</h2>
+<p>The example below illustrates how a wallet could extend Ironwood key exchange using
+ML-KEM-768. The choice of key exchange belongs to a future wallet standard.</p>
+<p>The sender encrypts a note with a <strong>32-byte key</strong>. The receiver
+can be offline when the payment is sent. Their wallet derives the same key later by scanning
+the chain.</p>
+<h2 id="how-the-wallets-establish-a-shared-secret"><a class="hanchor" href="#how-the-wallets-establish-a-shared-secret" aria-hidden="true" tabindex="-1">#</a>How the wallets establish a shared secret</h2>
+<p>Ironwood uses elliptic-curve Diffie–Hellman (ECDH) today. The hybrid method keeps ECDH and
+adds a second shared secret.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Step</th><th>ECDH today</th><th>ML-KEM-768 addition</th></tr></thead><tbody><tr><td>Receiver shares</td><td>A diversified transmission key and a diversifier</td><td>A public encapsulation key</td></tr><tr><td>Sender creates</td><td>A fresh ephemeral key pair</td><td>A shared secret and a ciphertext</td></tr><tr><td>Sender publishes</td><td><code>ephemeralKey</code></td><td><code>vOpaquePayloads[i]</code></td></tr><tr><td>Receiver uses</td><td>The ephemeral public key and their incoming viewing key</td><td>The ciphertext and their private decapsulation key</td></tr></tbody></table>
+<h3 id="ecdh"><a class="hanchor" href="#ecdh" aria-hidden="true" tabindex="-1">#</a>ECDH</h3>
+<p>The receiver’s diversifier determines the curve point <code>g_d</code>. Their incoming viewing key
+<code>ivk</code> determines the transmission key <code>pk_d = ivk × g_d</code>.</p>
+<ul>
+<li><strong>Sender</strong> derives a fresh secret <code>esk</code> and publishes <code>ephemeralKey = esk × g_d</code>.</li>
+<li><strong>Sender</strong> computes the shared secret as <code>esk × pk_d</code>.</li>
+<li><strong>Receiver</strong> computes the same secret as <code>ivk × ephemeralKey</code>.</li>
+</ul>
+<h3 id="ml-kem-768"><a class="hanchor" href="#ml-kem-768" aria-hidden="true" tabindex="-1">#</a>ML-KEM-768</h3>
+<p>The receiver shares a public encapsulation key <code>ek</code> and keeps the decapsulation key <code>dk</code>
+private.</p>
+<ul>
+<li><strong>Sender</strong> runs <code>Encaps(ek)</code> to obtain a second secret and a ciphertext <code>ct</code>.</li>
+<li><strong>Sender</strong> publishes <code>ct</code> in <code>vOpaquePayloads[i]</code> for Action <code>i</code>.</li>
+<li><strong>Receiver</strong> recovers the second secret with <code>Decaps(dk, ct)</code>.</li>
+</ul>
+<h2 id="how-the-note-is-encrypted"><a class="hanchor" href="#how-the-note-is-encrypted" aria-hidden="true" tabindex="-1">#</a>How the note is encrypted</h2>
+<p>Both wallets combine the ECDH-derived key, the ML-KEM secret, and context that binds the key
+to the Action and its payload. The sender encrypts the note <strong>once</strong>. The receiver uses the
+same key to decrypt <code>encCiphertext</code>.</p>
+<h2 id="data-posted-on-chain"><a class="hanchor" href="#data-posted-on-chain" aria-hidden="true" tabindex="-1">#</a>Data posted on-chain</h2>
+<p>All four entries below belong to Action <code>i</code>. The first three are part of the Action itself.
+The bundle stores the 1,088-byte ML-KEM ciphertext separately in <code>vOpaquePayloads[i]</code>, at
+the same index as the Action. This preserves the existing Action encoding.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>What the sender publishes</th><th>Size</th></tr></thead><tbody><tr><td><code>vActionsOrchard[i].ephemeralKey</code></td><td>Ephemeral ECDH public key</td><td>32 B</td></tr><tr><td><code>vActionsOrchard[i].encCiphertext</code></td><td>Encrypted note and memo</td><td>580 B</td></tr><tr><td><code>vActionsOrchard[i].outCiphertext</code></td><td>Encrypted sender recovery data, when enabled</td><td>80 B</td></tr><tr><td><code>vOpaquePayloads[i]</code></td><td>ML-KEM-768 ciphertext for this Action</td><td>1,088 B</td></tr></tbody></table>
+<p>Three unpadded ML-KEM-768 ciphertexts illustrate the encoding. This length is valid under
+consensus. For initial standard relay a wallet would add 32 bytes of discovery metadata or
+padding to each ciphertext.</p>
+<pre><code>opaquePayloadLen = 1088 (0xFD 40 04)
+
+vOpaquePayloads # 3 × 1,088 = 3,264 bytes
+├── [0]    bytes 0–1087       ML-KEM ciphertext
+├── [1]    bytes 1088–2175    ML-KEM ciphertext
+└── [2]    bytes 2176–3263    ML-KEM ciphertext
+</code></pre>
+<p>Consensus enforces the structure and size of the opaque payloads. Wallets agree on how to
+encode and interpret them.</p>
+<h2 id="where-payloads-appear-in-the-bundle"><a class="hanchor" href="#where-payloads-appear-in-the-bundle" aria-hidden="true" tabindex="-1">#</a>Where payloads appear in the bundle</h2>
+<pre><code>Ironwood bundle (new variant)
+├── Value pool delta
+├── Effecting data
+│   ├── nActionsOrchard
+│   ├── vActionsOrchard
+│   ├── flagsOrchard
+│   ├── opaquePayloadLen       ← encoded once for all Actions
+│   └── vOpaquePayloads        ← new, up to 2,048 B per Action
+└── Authorizing data
+    ├── anchorOrchard
+    ├── sizeProofsOrchard
+    ├── proofsOrchard
+    ├── vSpendAuthSigsOrchard
+    └── bindingSigOrchard
+</code></pre>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<h2 id="activation-and-scope"><a class="hanchor" href="#activation-and-scope" aria-hidden="true" tabindex="-1">#</a>Activation and scope</h2>
+<p>This ZIP defines a variant of the Ironwood bundle in v7 transactions <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>.
+It requests <code>bundleType = 4</code>, <code>bundleVariant = 2</code>. The variant number is
+provisional. In this ZIP, “variant 2” refers to this bundle variant.</p>
+<p>Before activation, full validators MUST reject transactions containing variant 2.
+The adopting network upgrade activates variant 2 and determines whether
+Ironwood variant 0 remains valid. A v7 transaction can contain at most one
+Ironwood bundle.</p>
+<p>Variant 2 inherits the rules of Ironwood variant 0 except as specified below.</p>
+<h2 id="bundle-encoding"><a class="hanchor" href="#bundle-encoding" aria-hidden="true" tabindex="-1">#</a>Bundle encoding</h2>
+<p>Let <code>n</code> be the number of Actions in the Ironwood bundle and <code>L</code> the common
+payload length in bytes. Both are nonnegative integers. The effecting data of
+variant 2 consists of the following fields, in order.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Bytes</th><th>Field</th><th>Type</th></tr></thead><tbody><tr><td>varies</td><td><code>nActionsOrchard</code></td><td><code>compactSize</code> encoding of <code>n</code></td></tr><tr><td><code>820 × n</code></td><td><code>vActionsOrchard</code></td><td><code>OrchardActionEffecting[n]</code></td></tr><tr><td>1</td><td><code>flagsOrchard</code></td><td><code>byte</code></td></tr><tr><td>varies</td><td><code>opaquePayloadLen</code></td><td><code>compactSize</code> encoding of <code>L</code></td></tr><tr><td><code>n × L</code></td><td><code>vOpaquePayloads</code></td><td><code>n</code> consecutive strings of <code>L</code> bytes each</td></tr></tbody></table>
+<p>The first three fields retain their ZIP 248 encodings and constraints. The
+bundle MUST contain at least one Action. The sender MUST encode <code>L</code> once,
+immediately after <code>flagsOrchard</code>, using the shortest <code>compactSize</code> encoding.
+The permitted range is 0 through 2,048 inclusive.</p>
+<p><code>vOpaquePayloads</code> has no count prefix, per-entry lengths, indices or other
+framing. For each zero-based index <code>i</code> from 0 through <code>n − 1</code>, the <code>L</code> bytes
+starting at offset <code>i × L</code> from the start of the vector belong to
+<code>vActionsOrchard[i]</code>. This includes Actions with zero-valued outputs. If <code>L</code>
+is zero, the length field is the byte <code>00</code> and the vector consists of <code>n</code>
+empty strings occupying zero bytes.</p>
+<p>A parser that decodes variant 2 MUST reject the transaction if the length
+is absent, noncanonical or out of range, or if the number of bytes remaining
+in the effecting data after the length differs from <code>n × L</code>. It MUST check
+this equality without integer overflow. The enclosing <code>nBundleDataLen</code>
+counts all fields in the table, including the encoded length.</p>
+<p>Full validators MUST enforce these structural rules and the commitments
+below. They MUST NOT impose any condition on the contents of a payload,
+including whether it encodes a valid ciphertext or discovery metadata.</p>
+<h2 id="payload-commitments"><a class="hanchor" href="#payload-commitments" aria-hidden="true" tabindex="-1">#</a>Payload commitments</h2>
+<p>Write <code>H(tag, data)</code> for BLAKE2b-256 with the indicated 16-byte ASCII
+personalization string and byte string input <code>data</code>. The output is 32 raw
+bytes. Write <code>||</code> for byte concatenation. For each Action, hash the complete
+payload without a length prefix or index. Then hash the encoded common
+length and the resulting digests in Action order.</p>
+<pre><code>D[i] = H("ZTxIdIrnPaylLeaf", vOpaquePayloads[i])
+
+ironwood_opaque_payloads_digest =
+    H("ZTxIdIrnPaylList", compactSize(L) || D[0] || ... || D[n-1])
+</code></pre>
+<p>The list contains exactly <code>n</code> digests and no encoded count. For <code>L = 0</code>,
+each <code>D[i]</code> is the digest of the empty byte string. The list still contains
+one digest per Action.</p>
+<h2 id="changes-to-zip-248"><a class="hanchor" href="#changes-to-zip-248" aria-hidden="true" tabindex="-1">#</a>Changes to ZIP 248</h2>
+<h3 id="registration-and-parsing"><a class="hanchor" href="#registration-and-parsing" aria-hidden="true" tabindex="-1">#</a>Registration and parsing</h3>
+<p>Register Ironwood variant 2 in the v7 Transaction Bundle Type Registry
+of ZIP 248 <sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248-3" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup> with the following permissions.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th><code>bundleType</code></th><th><code>bundleVariant</code></th><th><code>mValuePoolDeltas</code></th><th><code>mEffectBundles</code></th><th><code>mAuthBundles</code></th></tr></thead><tbody><tr><td>4</td><td>2</td><td>Yes</td><td>Yes</td><td>Yes</td></tr></tbody></table>
+<p>A variant 2 entry in <code>mValuePoolDeltas</code> MUST have a corresponding entry in
+<code>mEffectBundles</code>. Each variant 2 effecting bundle MUST have a corresponding
+entry in <code>mAuthBundles</code>. All Ironwood entries in these maps MUST use the same
+variant.</p>
+<p>The Action encoding, logical counts, flags, value pool deltas, coinbase
+checks and proofs follow the rules for Ironwood variant 0.
+Each Action counts once toward the block limits in ZIP 218 <sup><a href="#user-content-fn-zip-0218" id="user-content-fnref-zip-0218" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup>.</p>
+<p>Parsers that decode the effecting data MUST enforce the rules in
+“Bundle encoding” above. Rule 3 of “Bundle-aware parsing rules” also
+applies to the authorizing data of Ironwood variant 2.</p>
+<h3 id="transaction-identifier"><a class="hanchor" href="#transaction-identifier" aria-hidden="true" tabindex="-1">#</a>Transaction identifier</h3>
+<p>For variant 2, the Ironwood branch of the ZIP 248 transaction identifier
+digest tree includes the payload digest after <code>flagsOrchard</code>.</p>
+<pre><code>(bundle_type_id || bundle_variant || ironwood_effects_digest)
+    ├── ironwood_actions_compact_digest
+    ├── ironwood_actions_memos_digest
+    ├── ironwood_actions_noncompact_digest
+    ├── flagsOrchard
+    └── ironwood_opaque_payloads_digest
+        ├── opaquePayloadLen
+        └── D[i] (one per Action, in order)
+            └── vOpaquePayloads[i]
+</code></pre>
+<p>Compute the three Action digests as for Ironwood variant 0, using the
+personalization strings in T.3.4 of ZIP 248. Compute
+<code>ironwood_opaque_payloads_digest</code> as defined in “Payload commitments” above.</p>
+<p>For variant 2, <code>ironwood_effects_digest</code> (T.3.4) is the BLAKE2b-256 hash
+of the following 129 bytes in order, personalized by <code>ZTxIdIrnV2Effect</code>.</p>
+<pre><code>T.3.4a: ironwood_actions_compact_digest    (32 bytes)
+T.3.4b: ironwood_actions_memos_digest      (32 bytes)
+T.3.4c: ironwood_actions_noncompact_digest (32 bytes)
+T.3.4d: flagsOrchard                       (1 byte)
+T.3.4e: ironwood_opaque_payloads_digest    (32 bytes)
+</code></pre>
+<p>The Ironwood entry in T.3 consists of <code>04</code> (T.3a) and <code>02</code> (T.3b)
+followed by this digest (T.3c).</p>
+<h3 id="authorizing-data-and-signatures"><a class="hanchor" href="#authorizing-data-and-signatures" aria-hidden="true" tabindex="-1">#</a>Authorizing data and signatures</h3>
+<p>Variant 2 uses the same authorizing data encoding and <code>ironwood_auth_digest</code>
+(A.1.4) as Ironwood variant 0, including the commitment to the anchor.
+The authorizing data commitment identifies the bundle as <code>04 02</code> (A.1a and A.1b).</p>
+<p>For Ironwood variant 2, <code>spendAuthSig</code> and <code>bindingSig</code> MUST use sighash
+variant 0 with empty <code>associatedData</code>. The signature digest commits to the
+payloads through <code>txid_digest</code> (S.2). S.5 and S.6 encode the bundle type
+and variant as <code>04</code> and <code>02</code>, respectively. The signature contexts are unchanged.</p>
+<h2 id="changes-to-zip-317"><a class="hanchor" href="#changes-to-zip-317" aria-hidden="true" tabindex="-1">#</a>Changes to ZIP 317</h2>
+<p>From activation of this ZIP, calculate the Ironwood contribution to the
+ZIP 317 conventional fee <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> as follows.</p>
+<p><math><mrow><msub><mi>𝑐𝑜𝑛𝑡𝑟𝑖𝑏𝑢𝑡𝑖𝑜𝑛</mi><mrow><mi>𝖨</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗐</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝖽</mi></mrow></msub><mo>=</mo><mi>n</mi><mo>⋅</mo><mrow><mo fence="true" form="prefix" stretchy="true">(</mo><mn>1</mn><mo>+</mo><mrow><mo fence="true" form="prefix" stretchy="true">⌈</mo><mfrac><mi>L</mi><mn>500</mn></mfrac><mo fence="true" form="postfix" stretchy="true">⌉</mo></mrow><mo fence="true" form="postfix" stretchy="true">)</mo></mrow></mrow></math></p>
+<p>Here <math><mi>n</mi></math> is the number of Ironwood Actions, or zero if there is no Ironwood
+bundle. For Ironwood variant 2, <math><mi>L</mi></math> is <code>opaquePayloadLen</code> in bytes. In all
+other cases <math><mrow><mi>L</mi><mo>=</mo><mn>0</mn><mtext>.</mtext></mrow></math></p>
+<p>Round up separately for each Action. Exclude the encoded length field itself.
+Two Actions with 1,120-byte payloads contribute eight logical actions.
+Two Actions with empty payloads contribute two.</p>
+<p>Wallets use the height at which they expect the transaction to be mined.
+Nodes use the height of the next block. The marginal fee, grace actions and
+other contributions remain unchanged. This fee policy imposes no consensus
+requirement.</p>
+<h2 id="transaction-relay-policy"><a class="hanchor" href="#transaction-relay-policy" aria-hidden="true" tabindex="-1">#</a>Transaction relay policy</h2>
+<p>For standard relay of a variant 2 transaction, nodes SHOULD initially accept
+only <code>opaquePayloadLen</code> values of 0 and 1,120, subject to all other relay
+checks. Nodes can revise this set independently of network upgrades. A full
+validator MUST NOT reject a block solely because a transaction uses a
+consensus-valid length outside the local relay set.</p>
+<h1 id="rationale"><a class="hanchor" href="#rationale" aria-hidden="true" tabindex="-1">#</a>Rationale</h1>
+<h2 id="leaving-protocol-choice-to-the-wallet"><a class="hanchor" href="#leaving-protocol-choice-to-the-wallet" aria-hidden="true" tabindex="-1">#</a>Leaving protocol choice to the wallet</h2>
+<p>Post-quantum key exchange mechanisms differ in their support for diversified addresses,
+ciphertext and public key sizes, and standardization maturity.</p>
+<p>Xiphos <sup><a href="#user-content-fn-xiphos" id="user-content-fnref-xiphos" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> extends Kopis with native support for diversified addresses. However, it is
+relatively new, and its standardization status remains pending.</p>
+<p>ML-KEM <sup><a href="#user-content-fn-fips203" id="user-content-fnref-fips203-2" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, while standardized, does not natively support public key diversification.</p>
+<p>Both Xiphos-768 and ML-KEM-768 produce 1,088-byte ciphertexts. However, the requirements of
+a post-quantum payment protocol may extend beyond the ciphertext itself.</p>
+<p>For example, PIR-based payment discovery protocols may benefit from attaching 32 bytes of
+discovery metadata to the ciphertext, increasing the payload size to 1,120 bytes. Future
+constructions may have different requirements altogether.</p>
+<p>Even if Xiphos becomes the preferred key exchange mechanism, fixing the payload size in
+consensus would constrain the evolution of these protocols.</p>
+<p>We therefore propose that consensus enforce size bounds, Action association, and integrity
+for opaque payloads, while leaving their encoding and interpretation to wallet standards.
+This lets payment protocols evolve without a network upgrade, as long as they remain within
+these constraints.</p>
+<h2 id="no-consensus-payload-validation"><a class="hanchor" href="#no-consensus-payload-validation" aria-hidden="true" tabindex="-1">#</a>No consensus payload validation</h2>
+<p>As with existing Ironwood note encryption, consensus does not establish that the intended
+recipient can discover or decrypt a payment. An incorrectly constructed payload may
+therefore result in a valid transaction whose recipient cannot recover the note.</p>
+<h2 id="resource-consumption-and-fees"><a class="hanchor" href="#resource-consumption-and-fees" aria-hidden="true" tabindex="-1">#</a>Resource consumption and fees</h2>
+<p>At <strong>1,000 zats per logical action</strong> <sup><a href="#user-content-fn-zip-2009" id="user-content-fnref-zip-2009" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup> and an illustrative exchange rate of
+<strong>$700 per ZEC</strong>, filling every available Ironwood Action with a 2,048-byte opaque payload
+would cost approximately <strong>$47,900 per day</strong> in conventional fees under the proposed
+policy. This is six times the cost of filling the same Action capacity today.</p>
+<p>For the proposed 1,120-byte payment discovery format, the corresponding cost would be
+approximately <strong>$31,933 per day</strong>, four times the current cost.</p>
+<p>At the ZIP 218 <sup><a href="#user-content-fn-zip-0218" id="user-content-fnref-zip-0218-2" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> limit of 330 Ironwood Actions per block and a target block
+spacing of 25 seconds, the network can accommodate up to 1,140,480 Ironwood Actions per day.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Payload per Action</th><th>Additional chain data per day</th><th>Light wallet bandwidth per day</th><th>Conventional fees per day</th></tr></thead><tbody><tr><td>ECDH today</td><td>0</td><td>169 MB (1×)</td><td>$7,983 (1×)</td></tr><tr><td>1,088 B</td><td>1.24 GB</td><td>1.41 GB (8.4×)</td><td>$31,933 (4×)</td></tr><tr><td>1,120 B</td><td>1.28 GB</td><td>1.45 GB (8.6×)</td><td>$31,933 (4×)</td></tr><tr><td>2,048 B</td><td>2.34 GB</td><td>2.50 GB (14.8×)</td><td>$47,900 (6×)</td></tr></tbody></table>
+<p>These estimates assume full utilization throughout the day, 148 compact bytes per Action,
+and a wallet that downloads every payload. They exclude framing and other transaction data.
+MB and GB use decimal units. The conventional fees illustrate the proposed policy. Consensus
+does not enforce these amounts, and some lengths shown fall outside the initial relay set.</p>
+<p>At maximum utilization, opaque payloads would contribute up to 853 GB of additional archival
+storage per year. Consensus validation requires only bounded parsing and hashing,
+independently of the encryption scheme.</p>
+<h3 id="fee-policy"><a class="hanchor" href="#fee-policy" aria-hidden="true" tabindex="-1">#</a>Fee policy</h3>
+<p>We propose charging one additional logical action for every 500 bytes or fraction thereof of
+opaque payload data, calculated independently for each Ironwood Action.</p>
+<p>For comparison, ZIP 317 Revision 3 counts one logical action per 800 bytes of PQ transparent
+inputs. The table also illustrates a smaller 272-byte unit.</p>
+<p>Opaque payloads contribute to transaction propagation and archival storage costs. Depending
+on the payment discovery protocol, they may also contribute directly to light wallet
+synchronization costs.</p>
+<p>The table shows the <strong>total number of logical actions</strong> charged for one Ironwood Action
+under three pricing policies. Each column uses a different chunk size. Count one logical
+action for the Ironwood Action itself, then add one for each full or partial chunk of
+payload data.</p>
+<p>For example, under the proposed 500-byte policy, a 1,120-byte payload fills two 500-byte
+chunks and uses 120 bytes of a third. The table shows <strong>4</strong> because the base Action counts
+as one and the payload adds three. At 1,000 zats per logical action, this contributes
+<strong>4,000 zats</strong> to the transaction fee.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Payload size</th><th>272 B per logical action</th><th>500 B per logical action</th><th>800 B per logical action</th></tr></thead><tbody><tr><td>1,088 B</td><td>5</td><td><strong>4</strong></td><td>3</td></tr><tr><td>1,120 B</td><td>6</td><td><strong>4</strong></td><td>3</td></tr><tr><td>1,188 B</td><td>6</td><td><strong>4</strong></td><td>3</td></tr><tr><td>1,600 B</td><td>7</td><td><strong>5</strong></td><td>3</td></tr><tr><td>2,048 B</td><td>9</td><td><strong>6</strong></td><td>4</td></tr></tbody></table>
+<p>The proposed 500-byte unit accounts for the additional synchronization costs while avoiding
+an economic disincentive to adopt more efficient payment discovery protocols. In particular,
+adding 32 bytes of discovery metadata to a 1,088-byte ciphertext does not increase the fee.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Payload format</th><th>Bytes per Action</th><th>Logical actions</th><th>ZEC</th><th>USD</th></tr></thead><tbody><tr><td>No opaque payload</td><td>0</td><td>1</td><td>0.00001</td><td>$0.007</td></tr><tr><td>ML-KEM-768</td><td>1,088</td><td>4</td><td>0.00004</td><td>$0.028</td></tr><tr><td>PIR payment discovery</td><td>1,120</td><td>4</td><td>0.00004</td><td>$0.028</td></tr><tr><td>PIR key registration</td><td>1,188</td><td>4</td><td>0.00004</td><td>$0.028</td></tr><tr><td>Maximum payload</td><td>2,048</td><td>6</td><td>0.00006</td><td>$0.042</td></tr></tbody></table>
+<p>Amounts are per Ironwood Action. With these assumptions the minimum conventional fee per
+transaction remains 0.00002 ZEC ($0.014). The 1,088-byte and 1,188-byte examples illustrate
+fees outside the initial standard relay set.</p>
+<h3 id="cost-of-on-chain-spam"><a class="hanchor" href="#cost-of-on-chain-spam" aria-hidden="true" tabindex="-1">#</a>Cost of on-chain spam</h3>
+<p>An Ironwood Action can already carry 660 bytes of arbitrary data through <code>encCiphertext</code> and
+<code>outCiphertext</code>, whose contents consensus does not validate for ordinary transactions.</p>
+<p>Under the proposed pricing, a 1,120-byte opaque payload increases the cost per megabyte of
+arbitrary data by 48%. However, a light wallet that downloads every payload would receive
+2.14 times as many bytes per dollar spent on spam.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Payload per Action</th><th>Fees per MB of arbitrary data</th><th>Wallet bytes per dollar</th></tr></thead><tbody><tr><td>ECDH today</td><td>$10.61 (1×)</td><td>1×</td></tr><tr><td>1,120 B</td><td>$15.73 (1.48×)</td><td>2.14×</td></tr><tr><td>2,000 B</td><td>$13.16 (1.24×)</td><td>2.90×</td></tr><tr><td>2,048 B</td><td>$15.51 (1.46×)</td><td>2.47×</td></tr></tbody></table>
+<p>The difference between 2,000 and 2,048 bytes results from rounding fees up to the next
+500-byte chunk.</p>
+<p>We consider this trade-off acceptable given the increased cost of filling the available
+Action capacity, the ability to adjust fee policy independently of consensus and the
+potential for selective payment discovery to substantially reduce wallet bandwidth.</p>
+<h3 id="light-wallet-synchronization"><a class="hanchor" href="#light-wallet-synchronization" aria-hidden="true" tabindex="-1">#</a>Light wallet synchronization</h3>
+<p>ZIP 218 selected its Action limits to constrain worst-case light wallet synchronization
+bandwidth. Downloading every opaque payload would significantly increase that bandwidth for
+wallets adopting post-quantum note encryption.</p>
+<p>A wallet performing ML-KEM decapsulation for every Action would additionally process up to
+1,140,480 ciphertexts per day per scanning key.</p>
+<p>Payment discovery protocols can substantially reduce both costs. For example, downloading 32
+bytes of discovery metadata per Action would increase worst-case daily synchronization
+bandwidth from 169 MB to approximately 205 MB, before retrieving candidate payments.
+PIR-based discovery can further reduce the amount of data downloaded by individual wallets.</p>
+<p>The appropriate fee policy may evolve with observed network usage and the adoption of these
+discovery protocols.</p>
+<h2 id="payload-authentication"><a class="hanchor" href="#payload-authentication" aria-hidden="true" tabindex="-1">#</a>Payload authentication</h2>
+<h3 id="independent-authentication-of-individual-payloads"><a class="hanchor" href="#independent-authentication-of-individual-payloads" aria-hidden="true" tabindex="-1">#</a>Independent authentication of individual payloads</h3>
+<p>We hash each opaque payload individually before combining the resulting hashes into a single
+bundle digest. This allows a light wallet to authenticate an individual payload against a
+trusted transaction identifier without downloading the remaining payloads in the bundle.</p>
+<p>For example, consider a transaction containing 20 Ironwood Actions with 1,120-byte opaque
+payloads. A wallet interested in a single Action can retrieve its payload and the 19
+remaining 32-byte payload hashes, along with the other digests required to reconstruct the
+transaction identifier. This reduces the opaque payload data required for verification from
+22,400 bytes to 1,728 bytes.</p>
+<p>A single hash over the concatenated payloads would require downloading all 20 payloads to
+perform the same verification.</p>
+<p>This property is particularly useful for protocols that rely on selective retrieval, such as
+PIR. Authentication establishes that a retrieved payload belongs to a particular Action. It
+does not establish that a discovery service has returned every payment relevant to the
+wallet.</p>
+<h3 id="separation-from-the-compact-action-digest"><a class="hanchor" href="#separation-from-the-compact-action-digest" aria-hidden="true" tabindex="-1">#</a>Separation from the compact Action digest</h3>
+<p>Ironwood commits to compact Action data separately from the remaining Action data. This
+allows light wallets to authenticate the information required for compact scanning without
+downloading complete Actions.</p>
+<p>We preserve this property by committing to opaque payloads through a separate digest. A
+light wallet can therefore authenticate compact Action data without downloading any opaque
+payloads, independently of its payment discovery protocol.</p>
+<h3 id="authenticated-partial-scanning"><a class="hanchor" href="#authenticated-partial-scanning" aria-hidden="true" tabindex="-1">#</a>Authenticated partial scanning</h3>
+<p>Some discovery protocols may benefit from downloading a small prefix of every opaque payload
+and retrieving the remaining bytes only for candidate payments. A separate commitment to
+these prefixes would allow wallets to authenticate them independently.</p>
+<p>However, this would require consensus to define a prefix boundary, constraining future
+payload formats. Discovery protocols that derive expected tags locally and retrieve complete
+payloads selectively can already use the individual payload commitments described above.</p>
+<p>We therefore commit to each payload in its entirety. If authenticated partial scanning
+becomes a requirement, a subsequent network upgrade can introduce a new bundle variant
+supporting it.</p>
+<h2 id="no-version-for-the-opaque-data"><a class="hanchor" href="#no-version-for-the-opaque-data" aria-hidden="true" tabindex="-1">#</a>No version for the opaque data</h2>
+<p>Four considerations favor leaving the payload unversioned.</p>
+<ol>
+<li><strong>Consensus opacity.</strong> Consensus never interprets the payload, so it has no reason to
+know its version.</li>
+<li><strong>Privacy.</strong> A public version byte would distinguish ML-KEM, Xiphos and future schemes,
+fragmenting the anonymity set even if payload lengths are identical.</li>
+<li><strong>Existing versioning mechanism.</strong> ZIP 248 already provides <code>bundleVariant</code> for future
+changes to the consensus structure.</li>
+<li><strong>Wallet-level extensibility.</strong> The recipient's address can communicate the required
+encryption scheme to the sender off-chain.</li>
+</ol>
+<h2 id="bundle-level-encoding"><a class="hanchor" href="#bundle-level-encoding" aria-hidden="true" tabindex="-1">#</a>Bundle-level encoding</h2>
+<p>Each opaque payload corresponds to the Action at the same index. We encode the payloads as a
+separate vector within the bundle, following the existing convention for spend authorization
+signatures.</p>
+<p>This preserves the existing 820-byte Action encoding and allows implementations to read or
+skip all opaque payloads as a contiguous sequence.</p>
+<h2 id="number-of-opaque-payloads"><a class="hanchor" href="#number-of-opaque-payloads" aria-hidden="true" tabindex="-1">#</a>Number of opaque payloads</h2>
+<p>To save bandwidth, we could allow wallets to omit opaque payloads for Actions with
+zero-valued outputs.</p>
+<p>However, Orchard deliberately unified spends and outputs into Actions to hide their
+respective counts. Decoupling the number of opaque payloads from the number of Actions could
+reintroduce some of that information leakage, even if the payloads are unindexed.</p>
+<p>We therefore assign one equally sized payload to each Action. When the common length is
+zero, the vector occupies no bytes. This preserves the existing protection against spend and
+output count leakage, simplifies resource accounting, and provides a straightforward mapping
+between Actions and their associated payloads.</p>
+<p>We accept the additional bandwidth overhead in exchange for these properties. Consensus
+limits bound the worst-case resource consumption, while the fee market provides an economic
+disincentive for excessive use.</p>
+<h2 id="payload-size-and-uniformity"><a class="hanchor" href="#payload-size-and-uniformity" aria-hidden="true" tabindex="-1">#</a>Payload size and uniformity</h2>
+<h3 id="consensus-byte-allowance"><a class="hanchor" href="#consensus-byte-allowance" aria-hidden="true" tabindex="-1">#</a>Consensus byte allowance</h3>
+<p>We choose the maximum payload size to accommodate the largest post-quantum key exchange
+under consideration, with room for payment discovery metadata and future protocol
+extensions.</p>
+<p>ML-KEM-1024, the largest parameter set standardized in FIPS 203 <sup><a href="#user-content-fn-fips203" id="user-content-fnref-fips203-3" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>, produces a
+1,568-byte ciphertext. Adding 32 bytes of discovery metadata brings the total to 1,600 bytes
+per Action.</p>
+<p>We set the consensus limit at 2,048 bytes per Action, leaving 448 bytes of headroom.</p>
+<p>The consensus limit represents the maximum resource commitment accepted by the network.
+Relay policy restricts ordinary transactions to smaller payload lengths until larger formats
+are standardized.</p>
+<h3 id="variable-payload-lengths"><a class="hanchor" href="#variable-payload-lengths" aria-hidden="true" tabindex="-1">#</a>Variable payload lengths</h3>
+<p>A fixed payload length across transactions would either restrict the choice of encryption
+schemes or impose unnecessary padding.</p>
+<p>For example, a fixed length of 1,600 bytes would impose 512 bytes of padding on each Action
+carrying only a 1,088-byte Xiphos-768 or ML-KEM-768 ciphertext. At maximum utilization under
+ZIP 218, this padding alone would contribute approximately 213 GB of additional chain data
+per year.</p>
+<p>We therefore allow payload lengths to vary across bundles while requiring uniformity within
+each bundle.</p>
+<h3 id="wallet-and-relay-policy"><a class="hanchor" href="#wallet-and-relay-policy" aria-hidden="true" tabindex="-1">#</a>Wallet and relay policy</h3>
+<p>We recommend that wallets coordinate around a small number of standard payload lengths to
+simplify relay policy and avoid unnecessarily distinguishing payment protocols by length
+alone.</p>
+<p>For example, 1,120 bytes accommodates both Xiphos-768 and ML-KEM-768 with or without 32
+bytes of discovery metadata, imposing less than 3% padding overhead when the metadata is
+omitted. Differences in ciphertext encodings may still distinguish the underlying schemes.</p>
+<p>Relay policy restricts accepted payload lengths to these standardized sizes. Both wallet
+conventions and relay restrictions can evolve without a network upgrade.</p>
+<h2 id="no-node-restriction-on-pruning"><a class="hanchor" href="#no-node-restriction-on-pruning" aria-hidden="true" tabindex="-1">#</a>No node restriction on pruning</h2>
+<p>Pruned nodes can already discard historical transaction bodies, including <code>ephemeralKey</code>,
+<code>encCiphertext</code> and <code>outCiphertext</code>. Wallets recovering from seed therefore depend on
+infrastructure that retains historical ciphertexts, as it does today.</p>
+<h2 id="empty-opaque-payloads"><a class="hanchor" href="#empty-opaque-payloads" aria-hidden="true" tabindex="-1">#</a>Empty opaque payloads</h2>
+<p>With <code>opaquePayloadLen = 0</code>, wallets can use variant 2 for payments that rely
+exclusively on ECDH. Even if the adopting upgrade retires variant 0, wallets
+can switch bundle encodings independently of their choice of key exchange.</p>
+<h2 id="compatibility-with-shared-authorization"><a class="hanchor" href="#compatibility-with-shared-authorization" aria-hidden="true" tabindex="-1">#</a>Compatibility with shared authorization</h2>
+<p>The proposed shared authorization for PQ transparent inputs <sup><a href="#user-content-fn-shared" id="user-content-fnref-shared" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> and
+opaque Ironwood payloads can activate independently. A transaction using both
+has a shared transparent signature with sighash variant 1 and Ironwood
+signatures with sighash variant 0. Both algorithms include <code>txid_digest</code> in
+S.2. Changing a payload therefore changes the message signed by both kinds
+of signer. The shared signature still identifies the transparent bundle
+(type 0, variant 0), while the Ironwood signatures identify type 4, variant 2.</p>
+<h2 id="compatibility-with-ironwoodjoinsplit-and-hinoki"><a class="hanchor" href="#compatibility-with-ironwoodjoinsplit-and-hinoki" aria-hidden="true" tabindex="-1">#</a>Compatibility with IronwoodJoinSplit and Hinoki</h2>
+<p>We assume that <code>IronwoodJoinSplit</code> (Hinoki) and opaque payloads will activate in the
+same network upgrade as a single Ironwood bundle variant. Once the PQ Ironwood
+design is final, we will update this ZIP to match it. The following discussion
+is illustrative.</p>
+<h3 id="payloads-per-output"><a class="hanchor" href="#payloads-per-output" aria-hidden="true" tabindex="-1">#</a>Payloads per output</h3>
+<p>An Ironwood Action has one output, while an <code>IronwoodJoinSplit</code> has multiple outputs. A
+future JoinSplit bundle variant would index <code>vOpaquePayloads</code> by output, keeping the same
+uniform length encoding and per-payload digest structure.</p>
+<p>When payloads are present, every output gets an entry, even if its value is zero. For
+example, in the proposed hardware wallet design, a change note can carry the authority to
+approve a later spend. The wallet may need to discover and recover this authority note even
+when it holds no funds.</p>
+<pre><code>-Ironwood bundle (this ZIP)
++IronwoodJoinSplit bundle (Hinoki)
+ ├── Value pool delta
+ ├── Effecting data
+-│   ├── nActionsOrchard
+-│   ├── vActionsOrchard
+-│   ├── flagsOrchard
+-│   ├── opaquePayloadLen              ← per Action
+-│   └── vOpaquePayloads               ← 1 per Action
++│   ├── JoinSplits                    ← multiple outputs per JoinSplit
++│   ├── opaquePayloadLen              ← unchanged, per output
++│   └── vOpaquePayloads               ← unchanged format, 1 per output
+ └── Authorizing data
+     ├── anchorOrchard
+-    ├── sizeProofsOrchard
+-    ├── proofsOrchard                 ← independent of sighash
+-    ├── vSpendAuthSigsOrchard         ← binds sighash
+-    └── bindingSigOrchard
++    ├── JoinSplit proofs
++    ├── Hardware wallet binding proofs  ← setup spends only
++    └── Bonsai signatures                ← subsequent hardware wallet spends
+</code></pre>
+<h3 id="partially-created-transaction-workflows"><a class="hanchor" href="#partially-created-transaction-workflows" aria-hidden="true" tabindex="-1">#</a>Partially created transaction workflows</h3>
+<p>In the proposed Hinoki design, the signature digest (<code>SigHash</code>) commits to
+<code>vOpaquePayloads</code>. The JoinSplit proof and either the binding proof at setup or the Bonsai
+signature on subsequent spends would bind the same <code>SigHash</code>. This would authenticate the
+payloads even when nodes verify the signature outside the circuit.</p>
+<p>In a partially created Zcash transaction (PCZT) workflow, the hardware wallet may construct
+the change output and its opaque payload. Participants must agree on <code>opaquePayloadLen</code>
+before the device constructs that output and finalize all payloads before computing
+<code>SigHash</code> for proving or signing. Changing a payload afterward invalidates any proof or
+signature bound to that digest.</p>
+<h3 id="fees-for-future-joinsplit-outputs"><a class="hanchor" href="#fees-for-future-joinsplit-outputs" aria-hidden="true" tabindex="-1">#</a>Fees for future JoinSplit outputs</h3>
+<p>The proposed fee of one additional logical action per 500 bytes or fraction thereof of
+opaque payload data would apply independently to each <code>IronwoodJoinSplit</code> output. Larger
+proofs do not reduce the incremental propagation, storage, or light wallet synchronization
+costs of opaque payloads.</p>
+<p>A future ZIP 317 update for <code>IronwoodJoinSplit</code> should account for opaque payloads
+separately from the base JoinSplit cost, avoiding double counting if payload bytes are
+already included in its fee calculation.</p>
+<h1 id="deployment"><a class="hanchor" href="#deployment" aria-hidden="true" tabindex="-1">#</a>Deployment</h1>
+<p>Proposed for NU9.</p>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">BCP 14. Key words for use in RFCs to indicate requirement levels.</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248. Extensible Transaction Format.</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0248-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0248-3" data-footnote-backref="" aria-label="Back to reference 2-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-2005">
+<p><a href="/zip/2005/">ZIP 2005. Ironwood Quantum Recoverability.</a> <a href="#user-content-fnref-zip-2005" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-fips203">
+<p><a href="https://doi.org/10.6028/NIST.FIPS.203">NIST FIPS 203. Module-Lattice-Based Key-Encapsulation Mechanism Standard, Table 3.</a> <a href="#user-content-fnref-fips203" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-fips203-2" data-footnote-backref="" aria-label="Back to reference 4-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-fips203-3" data-footnote-backref="" aria-label="Back to reference 4-3" class="data-footnote-backref">↩<sup>3</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0317">
+<p><a href="/zip/317/">ZIP 317. Proportional Transfer Fee Mechanism.</a> <a href="#user-content-fnref-zip-0317" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0317-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0218">
+<p><a href="/zip/218/">ZIP 218. 25-second Block Target Spacing.</a> <a href="#user-content-fnref-zip-0218" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0218-2" data-footnote-backref="" aria-label="Back to reference 6-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-xiphos">
+<p><a href="https://github.com/zcash/zips/blob/draft-str4d-full-pq-privacy/zips/draft-str4d-xiphos.md">Xiphos: Diversifiable Kopis (draft).</a> <a href="#user-content-fnref-xiphos" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2009">
+<p><a href="/zip/2009/">ZIP 2009. Reduce Marginal Fee to 1000 Zatoshis and Raise the Weight Ratio Cap to 10.</a> <a href="#user-content-fnref-zip-2009" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-shared">
+<p><a href="https://github.com/zcash/zips/pull/1586">Shared Authorization for Post-Quantum Transparent Inputs (draft).</a> <a href="#user-content-fnref-shared" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
