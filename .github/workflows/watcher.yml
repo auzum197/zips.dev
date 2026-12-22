@@ -1,0 +1,65 @@
+name: watcher
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/watcher/**
+      - data/sources.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watcher
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for the Cloudflare configuration
+        id: ready
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice title=Watcher not deployed::The repository secret CLOUDFLARE_API_TOKEN is not set. The deploy is skipped."
+          elif grep -q REPLACE_WITH_NAMESPACE_ID packages/watcher/wrangler.jsonc; then
+            echo "::notice title=Watcher not deployed::packages/watcher/wrangler.jsonc has no KV namespace id. The deploy is skipped."
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@v4
+        if: steps.ready.outputs.deploy == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.deploy == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        if: steps.ready.outputs.deploy == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        if: steps.ready.outputs.deploy == 'true'
+        run: pnpm --filter zipreader-watcher typecheck
+
+      - name: Tests
+        if: steps.ready.outputs.deploy == 'true'
+        run: pnpm --filter zipreader-watcher test
+
+      - name: Deploy
+        if: steps.ready.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: packages/watcher
+          packageManager: pnpm
