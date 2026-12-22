@@ -1,12 +1,18 @@
+import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { basename, extname, join, normalize, resolve } from "node:path";
+import { basename, dirname, extname, join, normalize, resolve } from "node:path";
 import * as vscode from "vscode";
+
+type Mode = "preview" | "unified" | "split";
 
 interface State {
     t: number;
     name: string;
+    base: number;
+    ref: string;
+    mode: Mode;
 }
 
 interface Position {
@@ -16,7 +22,7 @@ interface Position {
 }
 
 const SECTION = "zipreaderLivePreview";
-const COMMAND = "zipreaderLivePreview.open";
+const MODES: Mode[] = ["preview", "unified", "split"];
 const TITLE = "zipreader Live Preview";
 const SCROLL_DELAY_MS = 40;
 const ANCHOR = 0.3;
@@ -39,8 +45,18 @@ const TYPES: Record<string, string> = {
     ".map": "application/json",
 };
 const PAGE = `<!doctype html><meta charset="utf-8"><title>${TITLE}</title>
-<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}#hidden{position:absolute;left:-200vw;top:0;width:100vw;height:100vh;visibility:hidden}</style>
-<iframe id="view"></iframe><iframe id="hidden"></iframe>
+<style>
+html,body{margin:0;height:100%}
+iframe{border:0;width:100%;height:100%;display:block}
+#hidden,#before{position:absolute;left:-200vw;top:0;width:100vw;height:100vh;visibility:hidden}
+#bar{position:fixed;top:8px;right:12px;z-index:10;display:flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:rgba(127,127,127,.16);backdrop-filter:blur(8px);font:12px system-ui,sans-serif;color:#888}
+#bar button{border:0;border-radius:6px;padding:4px 10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+#bar button[aria-pressed=true]{background:rgba(127,127,127,.32);color:CanvasText}
+#count{padding:0 8px}
+#count:empty{display:none}
+</style>
+<iframe id="view"></iframe><iframe id="hidden"></iframe><iframe id="before"></iframe>
+<div id="bar"><span id="count"></span></div>
 <script src="/__live.js"></script>`;
 
 let server: Server | undefined;
@@ -48,6 +64,9 @@ let port = 0;
 let panel: vscode.WebviewPanel | undefined;
 let draft: vscode.TextDocument | undefined;
 let serial = 0;
+let baseSerial = 0;
+let mode: Mode = "preview";
+let ref: string | undefined;
 let editTimer: NodeJS.Timeout | undefined;
 let scrollTimer: NodeJS.Timeout | undefined;
 let lastPosition = "";
@@ -58,7 +77,23 @@ const setting = <T>(key: string, fallback: T): T => vscode.workspace.getConfigur
 const isDraft = (document: vscode.TextDocument | undefined): document is vscode.TextDocument =>
     document !== undefined && document.uri.scheme === "file" && /\.(md|rst)$/i.test(document.fileName);
 
-const state = (): State => ({ t: serial, name: draft ? basename(draft.fileName) : "" });
+const baseRef = (): string => ref ?? setting("base", "HEAD");
+
+const state = (): State => ({ t: serial, name: draft ? basename(draft.fileName) : "", base: baseSerial, ref: baseRef(), mode });
+
+function committed(document: vscode.TextDocument): Promise<string | null> {
+    return new Promise((done) => {
+        execFile("git", ["show", `${baseRef()}:./${basename(document.fileName)}`], { cwd: dirname(document.fileName), maxBuffer: 16 * 1024 * 1024 },
+            (error, text) => done(error ? null : text));
+    });
+}
+
+async function body(request: IncomingMessage): Promise<string> {
+    let text = "";
+    for await (const chunk of request)
+        text += String(chunk);
+    return text;
+}
 
 function send(event: "change" | "pos", data: State | Position): void {
     for (const client of clients)
@@ -104,6 +139,21 @@ async function answer(context: vscode.ExtensionContext, root: string, request: I
         lastPosition = "";
         scheduleScroll(vscode.window.visibleTextEditors.find((editor) => editor.document === draft));
     }
+    else if (path === "/__mode" && request.method === "POST") {
+        const wanted = (await body(request)).trim() as Mode;
+        if (MODES.includes(wanted))
+            setMode(wanted);
+        response.writeHead(204).end();
+    }
+    else if (draft && path === `/__base/${basename(draft.fileName)}`) {
+        const text = await committed(draft);
+        if (text === null) {
+            response.writeHead(404, { "Content-Type": "text/plain", ...FRESH }).end("Not found");
+            return;
+        }
+        const type = /\.rst$/i.test(draft.fileName) ? "text/x-rst" : "text/markdown";
+        response.writeHead(200, { "Content-Type": `${type}; charset=utf-8`, ...FRESH }).end(text);
+    }
     else if (draft && path === `/__draft/${basename(draft.fileName)}`) {
         const type = /\.rst$/i.test(draft.fileName) ? "text/x-rst" : "text/markdown";
         response.writeHead(200, { "Content-Type": `${type}; charset=utf-8`, ...FRESH }).end(draft.getText());
@@ -134,11 +184,19 @@ function start(context: vscode.ExtensionContext): Promise<void> {
     });
 }
 
+function setMode(wanted: Mode): void {
+    if (wanted !== "preview" && mode === "preview")
+        baseSerial++;
+    mode = wanted;
+    send("change", state());
+}
+
 function show(document: vscode.TextDocument | undefined): void {
     if (!isDraft(document) || document === draft)
         return;
     draft = document;
     serial++;
+    baseSerial++;
     send("change", state());
 }
 
@@ -182,7 +240,7 @@ function scheduleScroll(editor: vscode.TextEditor | undefined): void {
     }, SCROLL_DELAY_MS);
 }
 
-async function open(context: vscode.ExtensionContext): Promise<void> {
+async function open(context: vscode.ExtensionContext, wanted: Mode): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (editor && isDraft(editor.document)) {
         show(editor.document);
@@ -198,6 +256,9 @@ async function open(context: vscode.ExtensionContext): Promise<void> {
         void vscode.window.showErrorMessage(`${TITLE}: the local server did not start. ${error instanceof Error ? error.message : String(error)}`);
         return;
     }
+    if (wanted !== "preview")
+        baseSerial++;
+    setMode(wanted);
     if (panel) {
         panel.reveal(vscode.ViewColumn.Beside, true);
         return;
@@ -214,7 +275,23 @@ async function open(context: vscode.ExtensionContext): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(
-        vscode.commands.registerCommand(COMMAND, () => open(context)),
+        vscode.commands.registerCommand(`${SECTION}.open`, () => open(context, "preview")),
+        vscode.commands.registerCommand(`${SECTION}.diffUnified`, () => open(context, "unified")),
+        vscode.commands.registerCommand(`${SECTION}.diffSplit`, () => open(context, "split")),
+        vscode.commands.registerCommand(`${SECTION}.diffBase`, async () => {
+            const wanted = await vscode.window.showInputBox({ title: `${TITLE}: compare with`, value: baseRef(), prompt: "A commit, branch or tag" });
+            if (!wanted)
+                return;
+            ref = wanted.trim();
+            baseSerial++;
+            send("change", state());
+        }),
+        vscode.workspace.onDidSaveTextDocument((document) => {
+            if (document !== draft || mode === "preview")
+                return;
+            baseSerial++;
+            send("change", state());
+        }),
         vscode.workspace.onDidChangeTextDocument((event) => {
             if (event.document !== draft || event.contentChanges.length === 0)
                 return;
