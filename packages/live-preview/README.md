@@ -16,7 +16,7 @@ pnpm package
 codium --install-extension zipreader-live-preview.vsix
 ```
 
-`pnpm build` in the repository root writes the static site to `out/`. `pnpm package` copies the preview route of that build into the extension.
+`pnpm build` in the repository root writes the static site to `out/`. `pnpm package` compiles the TypeScript sources to `dist/` and copies the preview route of that build into the extension.
 
 ## Use
 
