@@ -12,23 +12,10 @@
 <p>La migración se ejecuta como un proceso de dos fases: una fase de preparación de notas seguida de una fase programada de creación de transacciones. Las transacciones de migración se firman previamente, se persisten y luego se actualizan sus pruebas y se difunden mediante tareas en segundo plano de mejor esfuerzo, con un mecanismo de reserva que solicita confirmación al usuario en la próxima apertura de la aplicación cuando se pierde una ventana programada. La sincronización se mantiene desacoplada en el tiempo de la difusión. Este ZIP también especifica requisitos de consentimiento del usuario, privacidad de red, informe de progreso y manejo de errores.</p>
 <h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivación</h1>
 <p>El <em>pool de Ironwood</em>, introducido por la actualización de red NU6.3 <sup><a href="#user-content-fn-zip-0258" id="user-content-fnref-zip-0258-2" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup>, permite verificar la oferta blindada de Zcash después de que NU6.2 mitigara una falla de solidez en el circuito de Orchard <sup><a href="#user-content-fn-zip-0257" id="user-content-fnref-zip-0257" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>. Con ese fin, NU6.3 habilita una regla que deshabilita los pagos ordinarios dentro del antiguo <em>pool de Orchard</em> y al mismo tiempo permite el cambio <sup><a href="#user-content-fn-zip-2006" id="user-content-fnref-zip-2006" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>; por lo tanto, se requiere que las billeteras añadan funcionalidad para migrar fondos de Orchard al <em>pool de Ironwood</em>.</p>
-<p>ZIP 219 <sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219-2" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> disables the addition of new value to the <em>Sapling pool</em>,
-which starts the migration of the remaining <em>Sapling-pool</em> funds to the
-<em>Ironwood pool</em>. The privacy concerns of that migration are those of the
-<em>Orchard</em> to <em>Ironwood</em> one, so this ZIP specifies one procedure, and states
-for each pair of pools only what depends on the pools.</p>
+<p>El ZIP 219 <sup><a href="#user-content-fn-zip-0219" id="user-content-fnref-zip-0219-2" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> deshabilita la adición de nuevo valor al <em>pool de Sapling</em>, lo que inicia la migración de los fondos restantes del <em>pool de Sapling</em> al <em>pool de Ironwood</em>. Las preocupaciones de privacidad de esa migración son las mismas que las de la migración de <em>Orchard</em> a <em>Ironwood</em>, por lo que este ZIP especifica un solo procedimiento y establece, para cada par de pools, únicamente lo que depende de los pools.</p>
 <p>Migrar fondos entre pools blindados es fundamentalmente distinto de gastar dentro de un solo pool. Dentro de un pool, tanto los saldos como las relaciones entre transacciones permanecen privados; una transferencia entre pools, en cambio, revela necesariamente el monto neto que cruza entre los pools en la cadena <sup><a href="#user-content-fn-zip-0209" id="user-content-fnref-zip-0209-2" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>, de modo que las únicas palancas de privacidad disponibles para una billetera son la forma de los montos que migra y el momento de su difusión. Si una billetera migra todo el saldo de un usuario en una sola transacción, ese monto, su momento y (vía metadatos de la capa de red) potencialmente la dirección IP del usuario quedan expuestos a la vez, y la transferencia puede correlacionarse con la demás actividad de la billetera.</p>
 <p>El ZIP 315 <sup><a href="#user-content-fn-zip-0315" id="user-content-fnref-zip-0315-2" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> ya establece que se necesita el consentimiento del usuario para revelar montos públicamente, y que las billeteras deberían minimizar el cruce entre pools. Un evento de migración masiva es un caso en el que muchos usuarios realizan transferencias entre pools en una ventana relativamente corta. Esto crea tanto una oportunidad (muchas migraciones simultáneas forman un conjunto de anonimato) como un riesgo, porque un observador que pueda distinguir las transferencias de un usuario de la multitud aprende mucho.</p>
-<p>A precedent exists in ZIP 308 <sup><a href="#user-content-fn-zip-0308" id="user-content-fnref-zip-0308" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>, which defined a privacy-preserving
-procedure for the Sprout-to-Sapling migration by sending a bounded amount per
-period and hiding individual migration transactions among those of all migrating
-users. This ZIP adapts that idea to the light-client setting, where the wallet
-does not run a full validator, scheduling is constrained by mobile operating
-systems, and synchronization happens against a light wallet server whose operator
-is a potential observer. The security analysis of migration strategies is subtle,
-and the more obvious strategies leak significant information; this document
-records the analysis behind the chosen strategy, including several rejected
-alternatives (see <a href="#alternatives">Alternatives</a>).</p>
+<p>Existe un precedente en el ZIP 308 <sup><a href="#user-content-fn-zip-0308" id="user-content-fnref-zip-0308" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup>, que definió un procedimiento que preserva la privacidad para la migración de Sprout a Sapling mediante el envío de una cantidad acotada por período y ocultando las transacciones de migración individuales entre las de todos los usuarios que migran. Este ZIP adapta esa idea al contexto de cliente ligero, donde la billetera no ejecuta un validador completo, la programación está restringida por los sistemas operativos móviles y la sincronización se realiza contra un servidor de billetera ligera cuyo operador es un observador potencial. El análisis de seguridad de las estrategias de migración es sutil, y las estrategias más obvias filtran información significativa; este documento registra el análisis detrás de la estrategia elegida, incluidas varias alternativas descartadas (véase <a href="#alternatives">Alternativas</a>).</p>
 <p>El objetivo de este ZIP es, por lo tanto, documentar cómo una billetera de cliente ligero DEBERÍA (SHOULD) realizar una migración entre dos pools de modo que, de forma predeterminada, las transferencias individuales sean tan difíciles de correlacionar como sea posible en la práctica con una billetera específica o con el comportamiento del usuario, y al mismo tiempo completar la migración de manera fiable y dar al usuario suficiente información para consentir cualquier filtración residual de información. El cambio de enrutamiento separado de NU6.3 — que los nuevos pagos a receptores de Orchard (dentro de direcciones unificadas existentes) se envíen mediante el <em>pool de Ironwood</em> — se especifica en el ZIP 326 <sup><a href="#user-content-fn-zip-0326-sending" id="user-content-fnref-zip-0326-sending" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup> y está fuera del alcance aquí, aunque el destino de la migración sea el mismo receptor de <em>Ironwood</em>.</p>
 <h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requisitos</h1>
 <ul>
@@ -122,16 +109,12 @@ alternatives (see <a href="#alternatives">Alternatives</a>).</p>
 <li>la altura canónica de expiración;</li>
 <li>el consentimiento del usuario, la privacidad en la capa de red, la programación en segundo plano, la separación de la sincronización de la difusión, el reporte de progreso y el manejo de errores.</li>
 </ul>
-<h3 id="parameters-of-a-crossing"><a class="hanchor" href="#parameters-of-a-crossing" aria-hidden="true" tabindex="-1">#</a>Parameters of a crossing</h3>
-<p>A crossing specifies:</p>
+<h3 id="parameters-of-a-crossing"><a class="hanchor" href="#parameters-of-a-crossing" aria-hidden="true" tabindex="-1">#</a>Parámetros de un cruce</h3>
+<p>Un cruce especifica:</p>
 <ul>
-<li><strong>The source pool and the destination pool.</strong></li>
-<li><strong>The canonical shape of a migration transaction:</strong> the spends, outputs and
-actions of its source-pool bundle and of its destination-pool bundle, padding
-included.</li>
-<li><strong>The canonical shape of a note-preparation transaction</strong>, padding included,
-and hence the most notes that one note-preparation transaction can spend and
-can create.</li>
+<li><strong>El pool de origen y el pool de destino.</strong></li>
+<li><strong>La forma canónica de una transacción de migración:</strong> los gastos, salidas y acciones de su paquete del pool de origen y de su paquete del pool de destino, incluido el relleno.</li>
+<li><strong>La forma canónica de una transacción de preparación de notas</strong>, incluido el relleno, y por lo tanto el máximo de notas que una transacción de preparación de notas puede gastar y puede crear.</li>
 <li><strong>La comisión canónica</strong> de cada una de las dos, que es la comisión convencional de ZIP 317 <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> para esa forma.</li>
 <li><strong>Las direcciones de destino y de cambio.</strong></li>
 <li><strong>Cuándo se puede firmar un gasto:</strong> si una transacción que gasta una nota creada por una transacción anterior de la misma migración puede firmarse antes de que esa nota sea minada. Esto se cumple si y solo si el nullifier de una nota del pool de origen no depende de la posición de la nota en el árbol de compromisos de notas.</li>
@@ -364,20 +347,10 @@ can create.</li>
 <h3 id="pre-signed-transaction-storage"><a class="hanchor" href="#pre-signed-transaction-storage" aria-hidden="true" tabindex="-1">#</a>Almacenamiento de transacciones prefirmadas</h3>
 <ul>
 <li>
-<p>Once the schedule is committed, migration transactions SHOULD be pre-signed,
-as early as the crossing allows (see
-<a href="#signingamigrationinseveralsessions">Signing a migration in several sessions</a>),
-and persisted, reusing the wallet's existing transaction-resubmission storage
-mechanism where one exists.</p>
+<p>Una vez que el cronograma queda comprometido, las transacciones de migración DEBERÍAN (SHOULD) firmarse previamente, tan pronto como el cruce lo permita (véase <a href="#signingamigrationinseveralsessions">Firmar una migración en varias sesiones</a>), y persistirse, reutilizando el mecanismo existente de la billetera para el reenvío de transacciones donde exista uno.</p>
 </li>
 <li>
-<p>Under the version 6 transaction format, the anchor is committed as
-authorizing data rather than by the signature hash <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229-4" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>, so a
-pre-signed transaction's anchor and proof can be updated at (or near)
-broadcast time without re-signing. This is what allows a transaction
-to be signed well before its broadcast while it carries a boundary
-anchor drawn from the shared candidate set (see
-<a href="#rationaleforanchorselection">Rationale for anchor selection</a>).</p>
+<p>Bajo el formato de transacción versión 6, el anclaje se compromete como datos de autorización y no mediante el hash de firma <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229-4" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>, por lo que el anclaje y la prueba de una transacción firmada previamente pueden actualizarse en (o cerca de) el momento de la difusión sin volver a firmar. Esto es lo que permite que una transacción se firme bastante antes de su difusión mientras lleva un anclaje de frontera extraído del conjunto compartido de candidatos (véase <a href="#rationaleforanchorselection">Justificación de la selección de anclajes</a>).</p>
 </li>
 <li>
 <p>Las firmas de una transacción se comprometen a un identificador de rama de consenso, y la transacción solo es válida en los bloques a los que ese identificador de rama de consenso se aplica <sup><a href="#user-content-fn-zip-0200" id="user-content-fnref-zip-0200-2" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. Una transacción de migración puede ser minada a cualquier altura, desde su altura de difusión programada hasta su altura de expiración. Si una actualización de red se activa dentro de ese rango, una billetera que firma previamente la transacción DEBE (MUST) firmarla para cada identificador de rama de consenso que se aplique en el rango. Por ejemplo, tómese una transacción programada antes de la activación de NU7 cuya altura de expiración es igual o posterior a la altura de activación de NU7. Se firma tanto para el identificador de rama de consenso anterior a NU7 como para el de NU7. Las versiones gastan las mismas notas, por lo que a lo sumo una de ellas puede ser minada. La billetera difunde la versión cuyo identificador de rama de consenso se aplica al siguiente bloque. Si una versión difundida antes de la activación no ha sido minada cuando se activa la actualización de red, la billetera difunde la versión correspondiente al nuevo identificador de rama de consenso.</p>
@@ -496,28 +469,13 @@ anchor drawn from the shared candidate set (see
 <p><strong>Fallo de difusión transitorio (red no disponible).</strong> La transacción prefirmada almacenada NO DEBE (MUST NOT) descartarse. La tarea DEBERÍA (SHOULD) reintentar dentro de su ventana y depender del retroceso en segundo plano para la siguiente ventana. Si la difusión sigue fallando, el respaldo al iniciar DEBE (MUST) ofrecer al usuario la opción de enviar ahora o reintentar en segundo plano.</p>
 </li>
 <li>
-<p><strong>Invalid transaction (input note already spent).</strong> If the user spends
-source-pool funds outside the migration, a queued migration transaction may
-become invalid. The wallet MUST detect this (the detection condition is that
-the confirmed-spendable source-pool balance is greater than zero while the
-next scheduled migration transaction is missing or invalid), MUST notify the
-user of the failure, and MUST construct a revised schedule for the remaining
-unspent balance using a fresh anchor. The screen that does so MUST be
-self-contained and MUST NOT trigger a synchronization. A rebuilt transaction
-MAY produce change in the source pool: the canonical shape hides whether
-change is present, so this carries no privacy penalty, only the operational
-cost of a later synchronization to recover the change.</p>
+<p><strong>Transacción inválida (nota de entrada ya gastada).</strong> Si el usuario gasta fondos del pool de origen fuera de la migración, una transacción de migración en cola puede volverse inválida. La billetera DEBE (MUST) detectar esto (la condición de detección es que el saldo confirmado como gastable del pool de origen sea mayor que cero mientras falta la siguiente transacción de migración programada o esta es inválida), DEBE (MUST) notificar al usuario del fallo y DEBE (MUST) construir un cronograma revisado para el saldo restante no gastado usando un anclaje fresco. La pantalla que lo hace DEBE (MUST) ser autónoma y NO DEBE (MUST NOT) desencadenar una sincronización. Una transacción reconstruida PUEDE (MAY) producir cambio en el pool de origen: la forma canónica oculta si hay cambio presente, por lo que esto no conlleva ninguna penalización de privacidad, solo el costo operativo de una sincronización posterior para recuperar el cambio.</p>
 </li>
 <li>
 <p><strong>Transacción expirada.</strong> Una transacción prefirmada que alcanza su altura de expiración <sup><a href="#user-content-fn-zip-0203" id="user-content-fnref-zip-0203" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup> antes de ser difundida DEBE (MUST) detectarse en la siguiente apertura de la aplicación y manejarse de la misma manera que una transacción inválida: se construye una nueva transacción con un ancla fresca y una nueva expiración para la parte afectada, con su denominación sin cambios.</p>
 </li>
 <li>
-<p><strong>Canonical fee change.</strong> Exact-value funding notes bake the canonical fee
-into note values at preparation time. If the canonical fee changes between
-preparation and broadcast, the affected pre-signed parts no longer match the
-canonical structure and SHOULD be rebuilt (producing or consuming the difference
-as source-pool change) or the remaining balance re-prepared. This carries
-no privacy penalty, but costs an additional confirmation round.</p>
+<p><strong>Cambio de la comisión canónica.</strong> Las notas de financiamiento de valor exacto incorporan la comisión canónica en los valores de las notas al momento de la preparación. Si la comisión canónica cambia entre la preparación y la difusión, las partes firmadas previamente afectadas ya no coinciden con la estructura canónica y DEBERÍAN (SHOULD) reconstruirse (produciendo o consumiendo la diferencia como cambio del pool de origen) o el saldo restante debería re-prepararse. Esto no conlleva penalización de privacidad, pero cuesta una ronda de confirmación adicional.</p>
 </li>
 <li>
 <p><strong>Saldo restante despreciable.</strong> Si, después de la última transferencia programada, solo queda un monto por debajo de un umbral de significancia (por ejemplo, debido al redondeo de la comisión), la billetera PUEDE (MAY) tratar la migración como completa e informar al usuario que queda un monto despreciable. Si el monto restante está por encima de <code>MAX_RESIDUAL_VALUE</code>, la billetera PUEDE (MAY) añadir una transferencia final. Las billeteras DEBERÍAN (SHOULD) aplicar las consideraciones de comisión marginal del ZIP 317 <sup><a href="#user-content-fn-zip-0317" id="user-content-fnref-zip-0317-4" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> al decidir si una nota residual es económica de migrar.</p>
@@ -593,15 +551,7 @@ no privacy penalty, but costs an additional confirmation round.</p>
 <p>Una migración de <em>Sapling</em> que gastara solo notas que la billetera ya tiene podría firmarse de una sola vez. No tendría preparación de notas, de modo que cada transacción de migración movería el valor de una nota existente, menos la comisión. Esos valores no son canónicos: revelarían la distribución de las notas que tiene la billetera, y un adversario que conoce el valor de una nota que envió a la billetera podría reconocer la transacción que la migra. Los requisitos de privacidad de la distribución de notas y de privacidad del estado de la migración descartan esto, por lo que este ZIP acepta en cambio las sesiones de firma adicionales.</p>
 <p>Fijar todo el cronograma en la primera sesión evita que las sesiones posteriores cambien aquello a lo que el usuario consintió: una sesión posterior solo aporta las firmas que no pudieron hacerse antes.</p>
 <h2 id="rationale-for-scaling-block-counts-at-nu7"><a class="hanchor" href="#rationale-for-scaling-block-counts-at-nu7" aria-hidden="true" tabindex="-1">#</a>Justificación del escalado de los conteos de bloques en NU7</h2>
-<p>The delays, the bucket modulus, and the expiry modulus are chosen for their
-durations: the time between broadcasts, the time for a cohort to form, and the
-validity period of a pre-signed transaction. A fixed number of blocks would
-last one third as long after NU7 reduces the block target spacing from 75 to
-25 seconds <sup><a href="#user-content-fn-zip-0218" id="user-content-fnref-zip-0218-2" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>, compressing a schedule into a tighter burst, shrinking
-cohorts, and shortening validity to 10–20 days. This ZIP therefore states
-these parameters in reference blocks and scales them by
-<math><mrow><mi>𝖭</mi><mi>𝖴</mi><mn>𝟩</mn><mi>𝖯</mi><mi>𝗈</mi><mi>𝖶</mi><mi>𝖳</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝗀</mi><mi>𝖾</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗉</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖱</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗈</mi><mtext>,</mtext></mrow></math> as ZIP 218 recommends
-<sup><a href="#user-content-fn-zip-0218-block-count-constants" id="user-content-fnref-zip-0218-block-count-constants" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup>.</p>
+<p>Los retrasos, el módulo de cubos y el módulo de expiración se eligen por sus duraciones: el tiempo entre difusiones, el tiempo para que se forme una cohorte y el período de validez de una transacción firmada previamente. Un número fijo de bloques duraría un tercio de ese tiempo después de que NU7 reduzca el intervalo objetivo entre bloques de 75 a 25 segundos <sup><a href="#user-content-fn-zip-0218" id="user-content-fnref-zip-0218-2" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup>, comprimiendo un cronograma en una ráfaga más ajustada, encogiendo las cohortes y acortando la validez a 10–20 días. Por ello, este ZIP establece estos parámetros en bloques de referencia y los escala por <math><mrow><mi>𝖭</mi><mi>𝖴</mi><mn>𝟩</mn><mi>𝖯</mi><mi>𝗈</mi><mi>𝖶</mi><mi>𝖳</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝗀</mi><mi>𝖾</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝗉</mi><mi>𝖺</mi><mi>𝖼</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖱</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝗂</mi><mi>𝗈</mi><mtext>,</mtext></mrow></math> como recomienda el ZIP 218 <sup><a href="#user-content-fn-zip-0218-block-count-constants" id="user-content-fnref-zip-0218-block-count-constants" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup>.</p>
 <p>Un retraso que cruza la activación se convierte por tramos de modo que conserva exactamente su longitud en el tiempo; por lo demás se sortea como antes, de modo que un programa que abarca la activación conserva su carácter de Poisson en el tiempo.</p>
 <p>Las fronteras después de la activación son múltiplos absolutos de <math><mrow><mi>R</mi><mo>⋅</mo><mi>M</mi><mtext>,</mtext></mrow></math>, no múltiplos de <math><mrow><mi>R</mi><mo>⋅</mo><mi>M</mi></mrow></math> contados desde <math><mi>A</mi><mtext>,</mtext></math>, de modo que todas las billeteras concuerden en la retícula usando solo la altura, y de modo que toda frontera sea múltiplo de <math><mi>M</mi><mtext>.</mtext></math>. Una billetera que retenga estados de árbol en cada múltiplo de <math><mi>M</mi></math> por lo tanto retiene toda frontera, antes y después de la activación, sin atender a <math><mi>A</mi><mtext>.</mtext></math>. El único bucket que contiene <math><mi>A</mi></math> puede ser más corto o más largo en tiempo que los demás, hasta unas seis horas. En mainnet, ese bucket va de la altura 3543264 a la altura 3543696, y dura 17800 segundos (4 horas 56 minutos 40 segundos) al espaciado objetivo, en lugar de 3 horas.</p>
 <p>El módulo de expiración se selecciona solo por la altura de difusión programada, de modo que la altura de expiración canónica siga siendo función de esa altura y toda transacción programada en el mismo periodo la comparta. Toda altura de expiración canónica es múltiplo de <code>EXPIRY_MODULUS</code>.</p>
@@ -782,13 +732,13 @@ these parameters in reference blocks and scales them by
 <p><a href="/zip/326/#restrictionsonsending">ZIP 326: NU6.3 Consequences for Wallets, sección "Restrictions on sending"</a> <a href="#user-content-fnref-zip-0326-sending" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
 </li>
 <li id="user-content-fn-zip-0317">
-<p><a href="/zip/317/">ZIP 317: Proportional Transfer Fee Mechanism</a> <a href="#user-content-fnref-zip-0317" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0317-2" data-footnote-backref="" aria-label="Back to reference 14-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0317-3" data-footnote-backref="" aria-label="Back to reference 14-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0317-4" data-footnote-backref="" aria-label="Back to reference 14-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+<p><a href="/zip/317/">ZIP 317: Mecanismo de comisión de transferencia proporcional</a> <a href="#user-content-fnref-zip-0317" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0317-2" data-footnote-backref="" aria-label="Back to reference 14-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#user-content-fnref-zip-0317-3" data-footnote-backref="" aria-label="Back to reference 14-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#user-content-fnref-zip-0317-4" data-footnote-backref="" aria-label="Back to reference 14-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
 </li>
 <li id="user-content-fn-zip-0326-orchard">
 <p><a href="/zip/326/#spendingfromandrebalancingwithintheorchardpool">ZIP 326: NU6.3 Consequences for Wallets, sección "Spending from and rebalancing within the Orchard pool"</a> <a href="#user-content-fnref-zip-0326-orchard" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0326-orchard-2" data-footnote-backref="" aria-label="Back to reference 15-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
 </li>
 <li id="user-content-fn-zip-0374">
-<p><a href="/zip/374/">ZIP 374: Partially Created Zcash Transaction Format</a> <a href="#user-content-fnref-zip-0374" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+<p><a href="/zip/374/">ZIP 374: Formato de transacción de Zcash parcialmente creada</a> <a href="#user-content-fnref-zip-0374" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
 </li>
 <li id="user-content-fn-zip-0218">
 <p><a href="/zip/218/">ZIP 218: 25-second Block Target Spacing</a> <a href="#user-content-fnref-zip-0218" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0218-2" data-footnote-backref="" aria-label="Back to reference 17-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
