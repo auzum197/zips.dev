@@ -1,0 +1,1117 @@
+<h1 id="terminology"><a class="hanchor" href="#terminology" aria-hidden="true" tabindex="-1">#</a>Terminology</h1>
+<p>The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are
+to be interpreted as described in BCP 14 <sup><a href="#user-content-fn-bcp14" id="user-content-fnref-bcp14" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> when, and only when, they appear in all
+capitals.</p>
+<p>The terms "note commitment tree", "anchor", and "Merkle path" in this document are to be
+interpreted as described in the Zcash protocol specification <sup><a href="#user-content-fn-protocol-merkletree" id="user-content-fnref-protocol-merkletree" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>
+<sup><a href="#user-content-fn-protocol-merklepath" id="user-content-fnref-protocol-merklepath" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup>. The terms "Orchard pool" and "Ironwood pool" are to be interpreted
+as described in ZIP 2006 <sup><a href="#user-content-fn-zip-2006" id="user-content-fnref-zip-2006" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup>. The terms "legacy", "PQ input", "PQ output",
+"format", "scheme", and "commitment" are to be interpreted as described in ZIP 273
+<sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup>.</p>
+<p>We define the following additional terms:</p>
+<ul>
+<li>note commitment Merkle path: a Merkle path in a note commitment tree, from a note's
+commitment to an anchor. ZIP 307 <sup><a href="#user-content-fn-zip-0307" id="user-content-fnref-zip-0307" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> calls it an "incremental witness".</li>
+<li>segment: blocks <math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>1024</mn><mo>⋅</mo><mi>g</mi><mo separator="true">,</mo><mn>1024</mn><mo>⋅</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>g</mi><mo>+</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>−</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">]</mo></mrow></math> for segment index <math><mi>g</mi><mtext>,</mtext></math> so the
+block at height <math><mi>h</mi></math> is in segment <math><mrow><mo fence="true" form="prefix" stretchy="false">⌊</mo><mi>h</mi><mi>/</mi><mn>1024</mn><mo fence="true" form="postfix" stretchy="false">⌋</mo><mtext>.</mtext></mrow></math></li>
+<li>frontier: the roots of the complete subtrees that together hold the leaves of a note
+commitment tree of size <math><mi>s</mi><mtext>,</mtext></math> one for each bit of <math><mi>s</mi></math> that is 1
+(<a href="#appendix:frontierexample">example</a>).</li>
+<li>committed root: a pool's note commitment tree root at the end of a block, as the block
+headers commit to it.</li>
+</ul>
+<h1 id="abstract"><a class="hanchor" href="#abstract" aria-hidden="true" tabindex="-1">#</a>Abstract</h1>
+<p>Version 2 of the Zcash light client protocol:</p>
+<ul>
+<li>Blocks are served compact, with:
+<ul>
+<li>Commitment tree nodes a client would otherwise hash as they are filled</li>
+<li>a transparent input/output filter over vin/vout for reduced bandwidth</li>
+</ul>
+</li>
+<li>Blocks at the tip and the mempool are pushed as full data on one tip stream to prevent
+an information leak when retrieving a memo or transparent output (bulk or incremental sync)</li>
+<li>No method takes an address, a txid, or a wallet-chosen filter</li>
+<li>Chain verification (headers, ZIP 244 digests, FlyClient proofs) is opt-in &#x26; data-endpoints
+are specified</li>
+</ul>
+<h1 id="motivation"><a class="hanchor" href="#motivation" aria-hidden="true" tabindex="-1">#</a>Motivation</h1>
+<p>In version 1:</p>
+<ul>
+<li>a client computes up to 65,535 hashes to build the note commitment Merkle path for each of its
+notes. This accounts for a substantial fraction of scanning CPU</li>
+<li><code>GetTransaction</code> reveals the txid of every memo fetched</li>
+<li>transparent methods reveal and link the wallet's addresses</li>
+<li>no method serves the ZIP 221 history tree or the ZIP 244 digests, so a client cannot
+check what it is served</li>
+</ul>
+<h1 id="privacy-implications"><a class="hanchor" href="#privacy-implications" aria-hidden="true" tabindex="-1">#</a>Privacy Implications</h1>
+<ul>
+<li>Scanning, the tip stream, and verification over the scanned range take no input from a
+wallet's contents. They reveal the scanned range and its timing, and so the wallet's
+birthday to within one segment.</li>
+<li>A synced wallet makes no request that depends on its contents, other than
+<code>SendTransaction</code>.</li>
+<li>Retrieval reveals each block requested, as do <code>GetBlockAuth</code> and each leaf of a
+<code>GetHistoryProof</code>, to a server that can link the request to the
+wallet by network path or timing. <a href="#clientoperation">Client operation</a> recommends
+measures that limit this, and do not prevent it.</li>
+</ul>
+<h1 id="requirements"><a class="hanchor" href="#requirements" aria-hidden="true" tabindex="-1">#</a>Requirements</h1>
+<ul>
+<li>No request reveals viewing keys, addresses, nullifiers, or note positions, and none
+other than <code>SendTransaction</code> reveals a txid</li>
+<li>Bandwidth between client and server is kept low, weighed against overall sync
+performance</li>
+<li>Verification is practical and efficient for clients</li>
+</ul>
+<h1 id="non-requirements"><a class="hanchor" href="#non-requirements" aria-hidden="true" tabindex="-1">#</a>Non-requirements</h1>
+<ul>
+<li>Hiding which ranges a client scans (from passive observer or malicious indexer)</li>
+<li>Constant-bandwidth transport</li>
+</ul>
+<h1 id="specification"><a class="hanchor" href="#specification" aria-hidden="true" tabindex="-1">#</a>Specification</h1>
+<h2 id="light-client-protocol"><a class="hanchor" href="#light-client-protocol" aria-hidden="true" tabindex="-1">#</a>Light client protocol</h2>
+<p>The light client protocol is <code>IndexService</code>. Its messages and methods are in
+<a href="#lightclientprotocoldefinitions">Light client protocol definitions</a>.</p>
+<h3 id="sync"><a class="hanchor" href="#sync" aria-hidden="true" tabindex="-1">#</a>Sync</h3>
+<p>Segments (length 1024: TODO: Evaluate other tunings) fix where frontiers are served
+(<a href="#notecommitmenttrees">Note commitment trees</a>) and where decoy windows begin
+(<a href="#clientoperation">Client operation</a>). A client MUST start each scan at a segment's
+first block.</p>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Method</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Start</td>
+<td><code>GetServerInfo</code></td>
+</tr>
+<tr>
+<td>Subtree roots</td>
+<td><code>GetSubtreeRoots</code></td>
+</tr>
+<tr>
+<td>Each scan start</td>
+<td><code>GetFrontiers</code></td>
+</tr>
+<tr>
+<td>Blocks</td>
+<td><code>GetCompactBlockRange</code></td>
+</tr>
+<tr>
+<td>Hits in compact blocks</td>
+<td><code>GetBlock</code>, per <a href="#retrieval">Retrieval</a></td>
+</tr>
+<tr>
+<td>Tip and mempool</td>
+<td><code>StreamTip</code></td>
+</tr>
+<tr>
+<td>Send</td>
+<td><code>SendTransaction</code></td>
+</tr>
+<tr>
+<td>Optional</td>
+<td><a href="#verificationprotocol">Verification</a></td>
+</tr>
+</tbody>
+</table>
+<p>A client chooses the block at which it switches from <code>GetCompactBlockRange</code> to
+<code>StreamTip</code>. A client following the tip SHOULD use <code>StreamTip</code>: a block received in full
+needs no retrieval.</p>
+<h3 id="server-info"><a class="hanchor" href="#server-info" aria-hidden="true" tabindex="-1">#</a>Server info</h3>
+<p>In <code>GetServerInfoResponse</code>, <code>protocol_version</code> is per <a href="#versioning">Versioning</a>, and
+<code>upgrades</code> lists every network upgrade with a known activation height, in increasing height order.
+<code>capabilities</code> lists what the server serves:</p>
+<ul>
+<li><code>CAPABILITY_LIGHT_CLIENT</code>: <code>IndexService</code></li>
+<li><code>CAPABILITY_VERIFICATION</code>: <code>VerificationService</code>
+(<a href="#verificationprotocol">Verification protocol</a>)</li>
+</ul>
+<h3 id="blocks"><a class="hanchor" href="#blocks" aria-hidden="true" tabindex="-1">#</a>Blocks</h3>
+<p><code>CompactBlock</code> holds a <code>CompactTx</code> for each transaction with a Sapling spend or output,
+or an Orchard-pool or Ironwood-pool Action. <code>Block</code> holds a <code>Transaction</code> for every
+transaction, with each output's <code>enc_ciphertext</code>, <code>cv</code> or <code>cv_net</code>, and
+<code>out_ciphertext</code>.</p>
+<p><code>vin</code> and <code>vout</code> hold a transaction's legacy inputs and outputs. From NU8 <sup><a href="#user-content-fn-zip-0280" id="user-content-fnref-zip-0280" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup>,
+<code>pq_vin</code> and <code>pq_vout</code> hold the PQ inputs and PQ outputs of its transparent bundle
+<sup><a href="#user-content-fn-zip-0248" id="user-content-fnref-zip-0248" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup>, each in list order. Legacy and PQ outputs share one outpoint index space:
+<code>pq_vout[j]</code> has index <math><mrow><mi>n</mi><mo>+</mo><mi>j</mi><mtext>,</mtext></mrow></math> where <math><mi>n</mi></math> is the length of <code>vout</code>.</p>
+<p>A request names a block by its height on the server's best chain. Only
+<code>StreamTipRequest.from</code> carries a hash. A range includes both <code>start_height</code> and
+<code>end_height</code>, and is sent in order from <code>start_height</code>: descending when <code>start_height</code> is
+the greater.</p>
+<p>Every block hash and txid, in every message, is in the byte order of the block header and
+transaction encodings: the reverse of the order that RPC interfaces and block explorers
+display.</p>
+<h3 id="tip-stream"><a class="hanchor" href="#tip-stream" aria-hidden="true" tabindex="-1">#</a>Tip stream</h3>
+<p>A server MUST accept a <code>StreamTipRequest.from</code> that is on its best chain and at most 100
+blocks (TODO: Evaluate other tunings) below its best tip. It MAY accept a lower one, and
+otherwise returns <code>OUT_OF_RANGE</code>, or <code>NOT_FOUND</code> for a <code>from</code> not on its best chain. The
+server sends:</p>
+<ol>
+<li><code>block</code> for each best-chain block after <code>from</code>;</li>
+<li><code>mempool_add</code> for each mempool transaction;</li>
+<li>then, as they occur: <code>rollback</code> to the last common block on a reorganization followed
+by the new blocks, <code>block</code> for each new block, <code>mempool_add</code> for each new mempool
+transaction, and <code>mempool_remove</code> with the txid of each transaction leaving the
+mempool other than by inclusion in a sent block;</li>
+<li><code>tip</code>, the server's best tip, whenever 30 seconds (TODO: Evaluate other tunings) pass
+without another event.</li>
+</ol>
+<p>A client SHOULD treat a stream with no event for 90 seconds as failed.</p>
+<h3 id="note-commitment-trees"><a class="hanchor" href="#note-commitment-trees" aria-hidden="true" tabindex="-1">#</a>Note commitment trees</h3>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>level                                   how a client obtains</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>32               root                   hashes it (~24 hashes per anchor)</span></span>
+<span class="line"><span>                /    \</span></span>
+<span class="line"><span>16          node      node              tree_nodes, GetSubtreeRoots (~1 hash per 65k actions not scanned)</span></span>
+<span class="line"><span>           /    \</span></span>
+<span class="line"><span>8       node    node                    tree_nodes</span></span>
+<span class="line"><span>────────────────────────────────────────────────────────────────</span></span>
+<span class="line"><span>1..7    /  \</span></span>
+<span class="line"><span>     node  node                         hashes it (at most 255 hashes per note addressed to the wallet)</span></span>
+<span class="line"><span>     / \   / \</span></span>
+<span class="line"><span>0   cm cm cm cm                         CompactBlock</span></span></code></pre>
+<p>When a block completes a node at level 8 or above, that block carries the node in
+<code>tree_nodes</code>. A client hashes only below level 8, in the 256-leaf subtrees that hold its
+notes.</p>
+<p>Each pool's note commitment tree is that of the Zcash protocol specification <sup><a href="#user-content-fn-protocol-merkletree" id="user-content-fnref-protocol-merkletree-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup>,
+of depth 32 with note commitments (<code>cm</code>) as its leaves. Node <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>ℓ</mi><mo separator="true">,</mo><mi>i</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> covers leaves
+<math><mrow><mo form="prefix" stretchy="false">[</mo><mi>i</mi><mo>⋅</mo><msup><mn>2</mn><mi>ℓ</mi></msup><mo separator="true">,</mo><mo form="prefix" stretchy="false">(</mo><mi>i</mi><mo>+</mo><mn>1</mn><mo form="postfix" stretchy="false">)</mo><mo>⋅</mo><msup><mn>2</mn><mi>ℓ</mi></msup><mo form="postfix" stretchy="false">)</mo></mrow></math> and is encoded as its 32-byte hash. It is
+<strong>complete</strong> at tree size <math><mi>s</mi></math> when <math><mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>i</mi><mo>+</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>⋅</mo><msup><mn>2</mn><mi>ℓ</mi></msup><mo>≤</mo><mi>s</mi><mtext>.</mtext></mrow></math> <math><msub><mi>E</mi><mi>ℓ</mi></msub></math> is the empty
+root at level <math><mi>ℓ</mi><mtext>.</mtext></math></p>
+<ul>
+<li><strong><code>tree_nodes</code></strong>, in every block: each node <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>ℓ</mi><mo separator="true">,</mo><mi>i</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> with <math><mrow><mn>8</mn><mo>≤</mo><mi>ℓ</mi><mo>&#x3C;</mo><mn>32</mn></mrow></math> that is
+complete after the block and not before it, <math><mrow><mi>s</mi><mo>&#x3C;</mo><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>i</mi><mo>+</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mo>⋅</mo><msup><mn>2</mn><mi>ℓ</mi></msup><mo>≤</mo><msup><mi>s</mi><mo lspace="0em" rspace="0em" class="tml-prime tml-sml-pad">′</mo></msup><mtext>,</mtext></mrow></math>
+ordered by level then index, where <math><mi>s</mi></math> and <math><msup><mi>s</mi><mo lspace="0em" rspace="0em" class="tml-prime tml-sml-pad">′</mo></msup></math> are the tree sizes before and after
+the block.</li>
+<li><strong><code>GetFrontiers</code></strong>, for segment <math><mi>g</mi><mtext>:</mtext></math> <code>block</code>, the last block before the segment (height
+<math><mrow><mn>1024</mn><mo>⋅</mo><mi>g</mi><mo>−</mo><mn>1</mn></mrow></math>), its <code>chain_metadata</code>, and for each pool, with <math><mi>s</mi></math> its tree size
+after that block, node <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mi>ℓ</mi><mo separator="true">,</mo><mrow><mo fence="true" form="prefix" stretchy="false">⌊</mo><mi>s</mi><mi>/</mi><msup><mn>2</mn><mi>ℓ</mi></msup><mo fence="true" form="postfix" stretchy="false">⌋</mo></mrow><mo>−</mo><mn>1</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> for each set bit
+<math><mi>ℓ</mi></math> of <math><mi>s</mi><mtext>,</mtext></math> in increasing <math><mi>ℓ</mi><mtext>.</mtext></math> For segment 0, <code>block</code> is unset and the frontiers
+are empty. A segment that starts above the best tip is <code>OUT_OF_RANGE</code>.</li>
+<li><strong><code>GetSubtreeRoots</code></strong>, for one pool: each complete node <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>16</mn><mo separator="true">,</mo><mi>i</mi><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> with
+<math><mrow><mi>i</mi><mo>≥</mo></mrow></math> <code>start_index</code>, in increasing <math><mi>i</mi><mtext>,</mtext></math> with the hash and height of the block that
+completed it, and at most <code>max_entries</code> of them (0: no limit).</li>
+</ul>
+<p><code>ChainMetadata</code> holds each pool's tree size after the block. A client MUST discard a
+<code>GetFrontiers</code> response whose <code>block.hash</code> is not the <code>prev_hash</code> of the segment's first
+block: the chain has reorganized.</p>
+<p>Neither <code>GetSubtreeRoots</code> field may depend on the wallet's notes: for <code>start_index</code> a
+client MUST send 0, or the number of roots it already holds. With these roots a client
+builds a note commitment Merkle path after scanning only the blocks that cover the note's
+level-16 subtree and those that cover the anchor's.</p>
+<p>A note commitment Merkle path to an anchor at tree size <math><mi>S</mi></math> takes nodes left of the scan
+start from <code>GetFrontiers</code>, and <math><msub><mi>E</mi><mi>ℓ</mi></msub></math> for nodes right of leaf <math><mi>S</mi><mtext>.</mtext></math> The client
+hashes the nodes that hold leaf <math><mi>S</mi><mtext>.</mtext></math></p>
+<h3 id="filters"><a class="hanchor" href="#filters" aria-hidden="true" tabindex="-1">#</a>Filters</h3>
+<p><code>CompactBlock.transparent_filter</code> is a BIP 158 <sup><a href="#user-content-fn-bip158" id="user-content-fnref-bip158" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> Golomb-coded set over the block's
+transparent items, encoded as in BIP 158 (the item count <math><mi>N</mi></math> as a CompactSize, then the
+set), with <math><mrow><mi>P</mi><mo>=</mo><mn>28</mn><mtext>,</mtext></mrow></math> <math><mrow><mi>M</mi><mo>=</mo><mn>401884653</mn></mrow></math> (TODO: Evaluate other tunings) and the first 16 bytes
+of the block's hash as the SipHash-2-4 key. Its items, per transaction:</p>
+<ul>
+<li><math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟷𝟶</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗌</mi><mi>𝖼</mi><mi>𝗋</mi><mi>𝗂</mi><mi>𝗉</mi><mi>𝗍</mi><mi>𝖯</mi><mi>𝗎</mi><mi>𝖻</mi><mi>𝖪</mi><mi>𝖾</mi><mi>𝗒</mi></mrow></mrow></math> per legacy output, except empty or
+<code>OP_RETURN</code>;</li>
+<li><math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟷𝟷</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗍</mi><mi>𝗑</mi><mi>𝗂</mi><mi>𝖽</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mrow><mi>𝖨</mi><mn>𝟤</mn><mi>𝖫</mi><mi>𝖤</mi><mi>𝖮</mi><mi>𝖲</mi><mi>𝖯</mi></mrow><mn>32</mn></msub><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mrow><mi>𝗂</mi><mi>𝗇</mi><mi>𝖽</mi><mi>𝖾</mi><mi>𝗑</mi></mrow><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> per
+non-coinbase input, legacy or PQ;</li>
+<li><math><mrow><mrow><mn>𝟶</mn><mi>𝚡</mi><mn>𝟷𝟸</mn></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖿</mi><mi>𝗈</mi><mi>𝗋</mi><mi>𝗆</mi><mi>𝖺</mi><mi>𝗍</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝗌</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝗆</mi><mi>𝖾</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖼</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗆</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi></mrow></mrow></math>
+per PQ output. A PQ receiver <sup><a href="#user-content-fn-zip-0273" id="user-content-fnref-zip-0273-2" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> is <math><mrow><mrow><mi>𝗌</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖾</mi><mi>𝗆</mi><mi>𝖾</mi></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><mrow><mi>𝖼</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗆</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi></mrow></mrow></math>
+in format 0.</li>
+</ul>
+<p>In a block received in full, clients match these against <code>vin</code>, <code>vout</code>, <code>pq_vin</code> and
+<code>pq_vout</code> instead.</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>search_filter(compact_block, transparent_addresses[], pq_receivers[], unspent_outputs[]) -> bool:</span></span>
+<span class="line"><span>    key     = CompactBlock.hash[0..16]</span></span>
+<span class="line"><span>    N, set  = decode(CompactBlock.transparent_filter)</span></span>
+<span class="line"><span>    queries = { 0x10 || scriptPubKey(address)   for address in transparent_addresses }</span></span>
+<span class="line"><span>            ∪ { 0x12 || 0x00 || receiver        for receiver in pq_receivers }</span></span>
+<span class="line"><span>            ∪ { 0x11 || txid || index           for (txid, index) in unspent_outputs }</span></span>
+<span class="line"><span>    for query in queries:</span></span>
+<span class="line"><span>        if (SipHash-2-4(key, query) * N * M) >> 64 in set:</span></span>
+<span class="line"><span>            return true</span></span>
+<span class="line"><span>    return false</span></span></code></pre>
+<p>On <code>true</code> the client retrieves the block (<a href="#retrieval">Retrieval</a>) and compares its inputs
+and outputs with its queries: a query matches a block that does not hold it about once in <math><mi>M</mi></math>
+times.</p>
+<p>Measured on Mainnet, November 2026, on one core:</p>
+<table>
+<thead>
+<tr>
+<th>Quantity</th>
+<th>40 queries</th>
+<th>4096 queries</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Time</td>
+<td>0.7 µs per block</td>
+<td>81 µs per block</td>
+</tr>
+<tr>
+<td>Time, <math><msup><mn>2</mn><mn>22</mn></msup></math> blocks</td>
+<td>3 s</td>
+<td>340 s</td>
+</tr>
+<tr>
+<td>False matches, <math><msup><mn>2</mn><mn>22</mn></msup></math> blocks</td>
+<td>0.4</td>
+<td>43</td>
+</tr>
+</tbody>
+</table>
+<p>A filter takes about 3.8 bytes per item, 370 bytes per block on average: 1.3 GB for the
+whole chain, a tenth of the 13.2 GB of transparent inputs and outputs it stands for.</p>
+<h3 id="retrieval"><a class="hanchor" href="#retrieval" aria-hidden="true" tabindex="-1">#</a>Retrieval</h3>
+<p>A client retrieves a block it holds only in compact form with <code>GetBlock</code> when the block
+holds a note received by the wallet, spends a note of the wallet, or matches its
+transparent filter queries.</p>
+<p>A client MUST discard a returned block whose <code>hash</code> differs from the one it holds for
+that height: the chain has reorganized.</p>
+<p>A <code>GetBlock</code> retrieval reveals the block requested to the indexer
+(<a href="#clientoperation">Client operation</a>).</p>
+<h3 id="client-operation"><a class="hanchor" href="#client-operation" aria-hidden="true" tabindex="-1">#</a>Client operation</h3>
+<p>Wallets SHOULD use the best-available anonymity and obfuscation when performing <code>GetBlock</code>
+point-queries for transparent transactions and shielded memos.</p>
+<ul>
+<li><strong>Decoys:</strong> a client MAY hide the blocks it retrieves among decoys. One that does
+SHOULD send <code>GetBlock</code> only in batches of this shape, so that wallets look alike:
+<ul>
+<li><strong>Window:</strong> the 16 segments (TODO: Evaluate other tunings) with indices
+<math><mrow><mo fence="true" form="prefix" stretchy="false">[</mo><mn>16</mn><mo>⋅</mo><mi>w</mi><mo separator="true">,</mo><mn>16</mn><mo>⋅</mo><mi>w</mi><mo>+</mo><mn>15</mn><mo fence="true" form="postfix" stretchy="false">]</mo><mtext>,</mtext></mrow></math> for window index <math><mi>w</mi><mtext>.</mtext></math></li>
+<li><strong>Batch:</strong> exactly 4 (TODO: Evaluate other tunings) requests per scanned window,
+plus further batches while retrievals for the window remain.</li>
+<li><strong>Decoy:</strong> the block of an item drawn uniformly from the window's Sapling outputs,
+Orchard-pool and Ironwood-pool Actions, nullifiers, and transparent filter items.</li>
+</ul>
+</li>
+<li><strong>Timing:</strong> a server that sees a client scan a window and then receives requests for
+its blocks can link them by timing. A client MAY send its batches only after its last
+<code>GetCompactBlockRange</code> has finished, with the windows in random order, and MAY scan
+over an anonymity network. It SHOULD NOT repeat a retrieval whose block it holds.</li>
+<li><strong>Unlinkable requests:</strong> across requests it means to be unlinkable, a client MUST NOT
+use 0-RTT, TLS session resumption, or connection migration, and over <code>TRANSPORT_NYM</code>
+MUST use a new sender tag for each (by default a Nym client sends the same sender tag
+with every message to a recipient for as long as it runs). It SHOULD time each call's
+keepalive frames independently, with random jitter.</li>
+<li><strong>PIR:</strong> a client MAY make a <code>GetBlock</code> or other point-query by private information retrieval, as
+specified separately.</li>
+<li><strong>Sending:</strong> a wallet MUST send <code>SendTransaction</code> apart from any other batch, and use
+the best available anonymity.</li>
+</ul>
+<h3 id="light-client-protocol-definitions"><a class="hanchor" href="#light-client-protocol-definitions" aria-hidden="true" tabindex="-1">#</a>Light client protocol definitions</h3>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">syntax</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> =</span><span style="--shiki-light:#032563;--shiki-dark:#ADDCFF"> "proto3"</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">package</span><span style="--shiki-light:#032563;--shiki-dark:#ADDCFF"> zcash.lightclient.v2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// Compact data</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> ChainMetadata</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling_commitment_tree_size </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard_commitment_tree_size </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_commitment_tree_size </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TreeNodes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TreeFrontier</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> nodes </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TreeFrontiers</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  TreeFrontier</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  TreeFrontier</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  TreeFrontier</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactBlock</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> prev_hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> time </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactTx</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> vtx </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  ChainMetadata</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> chain_metadata </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  TreeNodes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tree_nodes </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> transparent_filter </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 8</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactTx</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> txid </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> fee </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactSaplingSpend</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> spends </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactSaplingOutput</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> outputs </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactOrchardAction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> actions </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> CompactOrchardAction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_actions </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactSaplingSpend</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> nf </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactSaplingOutput</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> cmu </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ephemeral_key </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ciphertext </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [52]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> CompactOrchardAction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> nullifier </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> cmx </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ephemeral_key </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ciphertext </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [52]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// Full data</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> Block</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> prev_hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> time </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> Transaction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> vtx </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  ChainMetadata</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> chain_metadata </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  TreeNodes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tree_nodes </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> Transaction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> txid </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> fee </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> SaplingSpend</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> spends </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> SaplingOutput</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> outputs </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> OrchardAction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> actions </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> OrchardAction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_actions </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> TxIn</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> vin </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 8</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> TxOut</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> vout </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 9</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> PqTxIn</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pq_vin </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 10</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> PqTxOut</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pq_vout </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 11</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> SaplingSpend</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> nf </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> SaplingOutput</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> cmu </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ephemeral_key </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> enc_ciphertext </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [580]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> cv </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> out_ciphertext </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [80]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> OrchardAction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> nullifier </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> cmx </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ephemeral_key </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> enc_ciphertext </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [580]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> cv_net </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> out_ciphertext </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [80]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TxIn</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> prevout_txid </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> prevout_index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TxOut</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> value </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> script_pub_key </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> PqTxIn</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> prevout_txid </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> prevout_index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sequence </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> PqTxOut</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> value </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> format </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> scheme </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> commitment </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">; </span><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// [32]</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// Shared</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">enum</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> SendResult</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  SEND_RESULT_ACCEPTED </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 0</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  SEND_RESULT_ALREADY_KNOWN </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  SEND_RESULT_REJECTED </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> BlockId</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// Requests and responses</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetCompactBlockRangeRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> start_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> end_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetCompactBlockRangeResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  CompactBlock</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  Block</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> StreamTipRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  BlockId</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> from </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> StreamTipResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  oneof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> event {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    Block</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    BlockId</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> rollback </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    Transaction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> mempool_add </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> mempool_remove </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    BlockId</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tip </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  }</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> SendTransactionRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> transaction </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">enum</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> RejectReason</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  REJECT_REASON_INVALID </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 0</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  REJECT_REASON_EXPIRED </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  REJECT_REASON_DOUBLE_SPEND </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  REJECT_REASON_FEE_TOO_LOW </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> SendTransactionResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  SendResult</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> result </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  RejectReason</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> reject_reason </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> NetworkUpgrade</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  string</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> name </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> consensus_branch_id </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> activation_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">enum</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> Transport</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  TRANSPORT_GRPC </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 0</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  TRANSPORT_QUIC </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  TRANSPORT_TOR </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  TRANSPORT_NYM </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  TRANSPORT_IROH </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TransportEndpoint</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  Transport</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> transport </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  string</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> address </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> public_key </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetServerInfoRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">enum</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> Capability</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  CAPABILITY_LIGHT_CLIENT </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 0</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  CAPABILITY_VERIFICATION </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetServerInfoResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  string</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> protocol_version </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> genesis_hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  BlockId</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tip </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> NetworkUpgrade</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> upgrades </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  string</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> server_name </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  string</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> server_version </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> TransportEndpoint</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> transports </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> Capability</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> capabilities </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 8</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">enum</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> Pool</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  POOL_SAPLING </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 0</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  POOL_ORCHARD </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  POOL_IRONWOOD </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetSubtreeRootsRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  Pool</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> pool </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> start_index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> max_entries </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetSubtreeRootsResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> index </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> root </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> completing_hash </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> completing_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetFrontiersRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> segment </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetFrontiersResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  BlockId</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  ChainMetadata</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> chain_metadata </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  TreeFrontiers</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> frontiers </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">service</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> IndexService</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetCompactBlockRange</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetCompactBlockRangeRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">stream</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetCompactBlockRangeResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetBlock</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetBlockRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetBlockResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> StreamTip</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">StreamTipRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">stream</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> StreamTipResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> SendTransaction</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">SendTransactionRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">SendTransactionResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetServerInfo</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetServerInfoRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetServerInfoResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetSubtreeRoots</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetSubtreeRootsRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">stream</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetSubtreeRootsResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetFrontiers</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetFrontiersRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetFrontiersResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<h3 id="rationale-for-the-light-client-protocol"><a class="hanchor" href="#rationale-for-the-light-client-protocol" aria-hidden="true" tabindex="-1">#</a>Rationale for the light client protocol</h3>
+<details>
+<summary>Click to show/hide</summary>
+<p>Figures are from Mainnet samples, November 2026.</p>
+<ul>
+<li><strong>Tree nodes from level 8:</strong> about 0.25 bytes per leaf; a client hashes only the
+256-leaf subtrees that hold its notes.</li>
+<li><strong>Frontiers by request:</strong> as <code>GetTreeState</code> in version 1, but only at segment starts, so
+the request reveals no more than the scan that follows it. Sending them in each
+segment's first block would cost every client about 13 hashes per pool per segment.</li>
+<li><strong>Full blocks at the tip:</strong> about 0.9–2.5 kbit/s, in place of selective memo and
+transparent requests.</li>
+<li><strong>Compact blocks for history:</strong> full data across history would add about 96 GB per
+rescan.</li>
+<li><strong>No fixed switch point:</strong> a server only has to bound how far back it streams full
+blocks; where a client switches affects that client alone.</li>
+<li><strong>Per-block filter key:</strong> scripts recur (64.5% of appearances), so a fixed key would
+repeat a script's false match in every block that holds it.</li>
+<li><strong><math><mrow><mi>P</mi><mo>=</mo><mn>28</mn><mtext>:</mtext></mrow></math></strong> a false match costs a block retrieval. A full rescan expects about 11 for
+<math><msup><mn>2</mn><mn>10</mn></msup></math> queries. BIP 158's <math><mrow><mi>P</mi><mo>=</mo><mn>19</mn></mrow></math> would save 9 bits per item, about 0.4 GB over the
+chain, and expect about 5,500.</li>
+<li><strong>Item-sampled decoys:</strong> real requests fall on blocks in proportion to their items.</li>
+<li><strong>Subtree roots:</strong> as in version 1, a note is spendable before the blocks between it
+and the anchor are scanned. The request is the same for every wallet.</li>
+<li><strong>PQ transparent data in the baseline:</strong> <code>protocol_version</code> is the only signal. Every
+2.0 server sends PQ items in the filter and PQ lists in full blocks, so one filter
+definition holds for <code>GetFilterHeaders</code> across servers. No method takes an address, so
+none needs a PQ form.</li>
+<li><strong>No index in <code>PqTxOut</code>:</strong> a <code>Transaction</code> holds every legacy output, so the index
+follows from the length of <code>vout</code>.</li>
+<li><strong><code>PqTxIn.sequence</code>:</strong> ZIP 248 hashes PQ inputs and outputs into one digest (T.3.0d), so
+a client cannot check <code>pq_vout</code> without each PQ input's <code>nSequence</code>.</li>
+</ul>
+</details>
+<h2 id="verification-protocol"><a class="hanchor" href="#verification-protocol" aria-hidden="true" tabindex="-1">#</a>Verification protocol</h2>
+<p>The verification protocol is <code>VerificationService</code>. Its messages and methods are in
+<a href="#verificationprotocoldefinitions">Verification protocol definitions</a>.</p>
+<p>By default a client trusts its server for chain data. A verifying client:</p>
+<ul>
+<li>recomputes each version 5 or 6 txid (ZIP 244 <sup><a href="#user-content-fn-zip-0244" id="user-content-fnref-zip-0244" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>, ZIP 229 <sup><a href="#user-content-fn-zip-0229" id="user-content-fnref-zip-0229" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup>) from
+<code>CompactTx</code> or <code>Transaction</code> plus the <code>DigestNodes</code> from <code>GetBlockAuth</code> or
+<code>GetBlockRangeAuth</code>, then the Merkle root, and compares it with the header's
+<math><mrow><mi>𝗁</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi><mi>𝖬</mi><mi>𝖾</mi><mi>𝗋</mi><mi>𝗄</mi><mi>𝗅</mi><mi>𝖾</mi><mi>𝖱</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi><mtext>,</mtext></mrow></math> rejecting duplicate txids. A <code>DigestNodes</code> field is unset
+where the transaction has nothing for it to digest, and ZIP 244 gives the digest of the
+empty component;</li>
+<li>takes the txid of a version 4 or earlier transaction from <code>TxAuthData.txid</code>, and cannot
+check that transaction's contents against it;</li>
+<li>for a <code>Transaction</code>, recomputes <code>transparent_digest</code> (ZIP 244, T.2) from
+<code>prevouts_digest</code> over <code>vin</code>, <code>DigestNodes.sequence_digest</code>, and <code>outputs_digest</code> over
+<code>vout</code>, and uses that in the txid in place of <code>DigestNodes.transparent_digest</code>. The
+<code>vin</code> of a version 5 or 6 coinbase transaction holds its one input, with the null outpoint.
+It likewise recomputes each memos digest from <code>enc_ciphertext</code>, and
+<code>sapling_outputs_noncompact_digest</code> from <code>cv</code>, <code>enc_ciphertext</code> and <code>out_ciphertext</code>;</li>
+<li>verifies <code>GetHistoryProof</code> per ZIP 221 and ZIP 244, receives the tip header before
+choosing FlyClient <sup><a href="#user-content-fn-flyclient" id="user-content-fnref-flyclient" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> samples (sampling parameters: TODO: Evaluate other
+tunings) with
+unpredictable randomness, verifies every
+accepted header's Equihash solution and target, and verifies recent and pre-Heartwood
+headers linearly or against a trusted checkpoint;</li>
+<li>checks Sapling, Orchard, and Ironwood frontiers and note commitment Merkle paths against
+the committed root:
+<math><mrow><mi>𝗁</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi><mi>𝖥</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝖺</mi><mi>𝗅</mi><mi>𝖲</mi><mi>𝖺</mi><mi>𝗉</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖱</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math> for Sapling before Heartwood, otherwise
+<math><mrow><mi>𝗁</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖲</mi><mi>𝖺</mi><mi>𝗉</mi><mi>𝗅</mi><mi>𝗂</mi><mi>𝗇</mi><mi>𝗀</mi><mi>𝖱</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi><mtext>,</mtext></mrow></math> <math><mrow><mi>𝗁</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖮</mi><mi>𝗋</mi><mi>𝖼</mi><mi>𝗁</mi><mi>𝖺</mi><mi>𝗋</mi><mi>𝖽</mi><mi>𝖱</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi><mtext>,</mtext></mrow></math> or (from NU6.3
+<sup><a href="#user-content-fn-zip-0258" id="user-content-fnref-zip-0258" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup>) <math><mrow><mi>𝗁</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi><mi>𝖫</mi><mi>𝖺</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗌</mi><mi>𝗍</mi><mi>𝖨</mi><mi>𝗋</mi><mi>𝗈</mi><mi>𝗇</mi><mi>𝗐</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝖽</mi><mi>𝖱</mi><mi>𝗈</mi><mi>𝗈</mi><mi>𝗍</mi></mrow></math> in the block's ZIP 221 <sup><a href="#user-content-fn-zip-0221" id="user-content-fnref-zip-0221" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup>
+history tree leaf;</li>
+<li>compares <code>GetFilterHeaders</code> across servers, where
+<math><mrow><msub><mrow><mi>𝗁</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖾</mi><mi>𝗋</mi></mrow><mi>h</mi></msub><mo>=</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑𝙻𝙲𝙵𝚒𝚕𝚝𝚎𝚛𝙷𝚍𝚛"</mtext><mo separator="true">,</mo><mrow><mi>𝖡</mi><mi>𝖫</mi><mi>𝖠</mi><mi>𝖪</mi><mi>𝖤</mi><mn>𝟤</mn><mi>𝖻</mi><mtext>-</mtext><mn>𝟤𝟧𝟨</mn></mrow><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mtext>"𝚉𝚌𝚊𝚜𝚑𝙻𝙲𝙵𝚒𝚕𝚝𝚎𝚛𝙷𝚜𝚑"</mtext><mo separator="true">,</mo><msub><mrow><mi>𝖿</mi><mi>𝗂</mi><mi>𝗅</mi><mi>𝗍</mi><mi>𝖾</mi><mi>𝗋</mi></mrow><mi>h</mi></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow><mspace width="0.1667em"></mspace><mi>‖</mi><mspace width="0.1667em"></mspace><msub><mrow><mi>𝗁</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖾</mi><mi>𝗋</mi></mrow><mrow><mi>h</mi><mo>−</mo><mn>1</mn></mrow></msub><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></mrow></math> over the best chain's transparent filters, with
+<math><msub><mrow><mi>𝗁</mi><mi>𝖾</mi><mi>𝖺</mi><mi>𝖽</mi><mi>𝖾</mi><mi>𝗋</mi></mrow><mrow><mo form="prefix" stretchy="false" lspace="0em" rspace="0em">−</mo><mn>1</mn></mrow></msub></math> all zeros.</li>
+</ul>
+<p><code>GetHistoryProof</code> proves leaves of the ZIP 221 history tree that the block at <code>tip_height</code>
+commits to. ZIP 221 starts a new tree at each network upgrade, so the tree's leaves are
+the blocks from the last activation height below <code>tip_height</code> to <code>tip_height - 1</code>. A
+<code>leaf_heights</code> entry outside them, or a <code>tip_height</code> at or below Heartwood activation, is
+<code>INVALID_ARGUMENT</code>. A client MUST reject a response whose <code>tip_header</code> is not the header
+it held when it chose its samples. The tree's first block is the only link to the earlier
+upgrade's tree: a client always proves it as a leaf, then repeats with that block as
+<code>tip_height</code>.</p>
+<ul>
+<li><code>work_points</code>: FlyClient samples by work, not height. Each is a 32-byte integer <math><mi>w</mi><mtext>,</mtext></math>
+encoded as <code>nSubTreeTotalWork</code>, and selects the leaf <math><mi>j</mi></math> with <math><mrow><msub><mi>W</mi><mi>j</mi></msub><mo>≤</mo><mi>w</mi><mo>&#x3C;</mo><msub><mi>W</mi><mrow><mi>j</mi><mo>+</mo><mn>1</mn></mrow></msub><mtext>,</mtext></mrow></math>
+where <math><msub><mi>W</mi><mi>j</mi></msub></math> is the total work of the leaves before <math><mi>j</mi><mtext>.</mtext></math> A <math><mi>w</mi></math> at or above the tree's
+total work is <code>INVALID_ARGUMENT</code>. <code>leaves</code> holds the <code>leaf_heights</code> leaves, then the
+<code>work_points</code> leaves, each in request order.</li>
+<li><code>peaks</code>: the tree's peaks, leftmost first. <code>nodes</code>: every sibling on a path from a
+proven leaf to its peak, each once, ordered by level (lowest first), then left to right.
+Each node is in ZIP 221's serialization for the tree's upgrade (ZIP 258 from NU6.3).</li>
+<li><code>auth_data_root</code> and <code>block_commitments_terminator</code>: the rest of the tip's
+<math><mrow><mi>𝗁</mi><mi>𝖺</mi><mi>𝗌</mi><mi>𝗁</mi><mi>𝖡</mi><mi>𝗅</mi><mi>𝗈</mi><mi>𝖼</mi><mi>𝗄</mi><mi>𝖢</mi><mi>𝗈</mi><mi>𝗆</mi><mi>𝗆</mi><mi>𝗂</mi><mi>𝗍</mi><mi>𝗆</mi><mi>𝖾</mi><mi>𝗇</mi><mi>𝗍</mi><mi>𝗌</mi></mrow></math> preimage (ZIP 244), empty before NU5.
+<code>HistoryNodeProof.auth_data_root</code> is the same for the leaf's block.</li>
+</ul>
+<p>For each leaf, a client checks <code>leaf_node</code> against <code>leaf_header</code>, then combines nodes as
+in ZIP 221 ("Tree nodes and hashing") twice:</p>
+<ul>
+<li>the leaf with its siblings up to its peak, and the peaks to the root that <code>tip_header</code>
+commits to;</li>
+<li>the peaks left of its peak, then the left siblings on its path from the highest down, to
+the root that <code>leaf_header</code> commits to (FlyClient, Algorithm 2). Their work totals
+<math><msub><mi>W</mi><mi>j</mi></msub><mtext>.</mtext></math> The tree's first block has no such nodes, and is not checked this way.</li>
+</ul>
+<h3 id="verification-protocol-definitions"><a class="hanchor" href="#verification-protocol-definitions" aria-hidden="true" tabindex="-1">#</a>Verification protocol definitions</h3>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// Continues the protobuf file of "Light client protocol definitions": same syntax and</span></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// package, and its messages (such as BlockId) are in scope here.</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> FilterHeader</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> header </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> HistoryNodeProof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> leaf_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> leaf_header </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> leaf_node </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> auth_data_root </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> HistoryProof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tip_header </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> auth_data_root </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block_commitments_terminator </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> peaks </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> HistoryNodeProof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> leaves </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> nodes </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> DigestNodes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tx_version </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> header_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> transparent_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling_spends_noncompact_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 4</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling_outputs_memos_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 5</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling_outputs_noncompact_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 6</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  int64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sapling_value_balance </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 7</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard_memos_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 8</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard_noncompact_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 9</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard_flags </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 10</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  int64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard_value_balance </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 11</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> orchard_anchor </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 12</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_memos_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 13</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_noncompact_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 14</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint32</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_flags </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 15</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  int64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> ironwood_value_balance </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 16</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> sequence_digest </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 17</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> TxAuthData</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  oneof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> data {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> txid </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">    DigestNodes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> digests </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">  }</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> BlockAuth</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> header </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> TxAuthData</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> transactions </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#66707B;--shiki-dark:#BDC4CC">// Requests and responses</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockAuthRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockAuthResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  BlockAuth</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block_auth </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockRangeAuthRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> start_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> end_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockRangeAuthResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  BlockAuth</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> block_auth </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetHistoryProofRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> tip_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> leaf_heights </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  repeated</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492"> bytes</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> work_points </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 3</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetHistoryProofResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  HistoryProof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> history_proof </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetFilterHeadersRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> start_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  uint64</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> end_height </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 2</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">message</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetFilterHeadersResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  FilterHeader</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> filter_header </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">=</span><span style="--shiki-light:#023B95;--shiki-dark:#91CBFF"> 1</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">;</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span>
+<span class="line"></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">service</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> VerificationService</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> {</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetBlockAuth</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetBlockAuthRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetBlockAuthResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetBlockRangeAuth</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetBlockRangeAuthRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">stream</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetBlockRangeAuthResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetHistoryProof</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetHistoryProofRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetHistoryProofResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">  rpc</span><span style="--shiki-light:#622CBC;--shiki-dark:#DBB7FF"> GetFilterHeaders</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">(</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757">GetFilterHeadersRequest</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) </span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">returns</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6"> (</span><span style="--shiki-light:#A0111F;--shiki-dark:#FF9492">stream</span><span style="--shiki-light:#702C00;--shiki-dark:#FFB757"> GetFilterHeadersResponse</span><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">) {}</span></span>
+<span class="line"><span style="--shiki-light:#0E1116;--shiki-dark:#F0F3F6">}</span></span></code></pre>
+<h2 id="wire-protocol"><a class="hanchor" href="#wire-protocol" aria-hidden="true" tabindex="-1">#</a>Wire protocol</h2>
+<p>These rules apply to every method of both protocols.</p>
+<h3 id="transports"><a class="hanchor" href="#transports" aria-hidden="true" tabindex="-1">#</a>Transports</h3>
+<p>A server lists every endpoint it serves in <code>GetServerInfoResponse.transports</code>. On every
+transport, <code>genesis_hash</code> in <code>GetServerInfo</code> names the network.</p>
+<table>
+<thead>
+<tr>
+<th>Transport</th>
+<th><code>address</code></th>
+<th>Security</th>
+<th>Calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TRANSPORT_GRPC</code></td>
+<td><code>https://host[:port]</code></td>
+<td>TLS 1.3, server authenticated by WebPKI</td>
+<td>gRPC over HTTP/2 <sup><a href="#user-content-fn-grpc-http2" id="user-content-fnref-grpc-http2" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup>, or gRPC-Web <sup><a href="#user-content-fn-grpc-web" id="user-content-fnref-grpc-web" data-footnote-ref="" aria-describedby="footnote-label">16</a></sup> for browsers</td>
+</tr>
+<tr>
+<td><code>TRANSPORT_QUIC</code></td>
+<td><code>host:port</code> (UDP)</td>
+<td>QUIC v1 <sup><a href="#user-content-fn-rfc9000" id="user-content-fnref-rfc9000" data-footnote-ref="" aria-describedby="footnote-label">17</a></sup> with TLS 1.3 <sup><a href="#user-content-fn-rfc9001" id="user-content-fnref-rfc9001" data-footnote-ref="" aria-describedby="footnote-label">18</a></sup>; server authenticated by WebPKI, or by <code>public_key</code> as a raw public key <sup><a href="#user-content-fn-rfc7250" id="user-content-fnref-rfc7250" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>; ALPN <sup><a href="#user-content-fn-rfc7301" id="user-content-fnref-rfc7301" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup> <code>h3</code></td>
+<td>One bidirectional stream per call, <a href="#callframing">call framing</a></td>
+</tr>
+<tr>
+<td><code>TRANSPORT_IROH</code></td>
+<td>Endpoint ID, 64 hex digits</td>
+<td>iroh 1.x <sup><a href="#user-content-fn-iroh-v1" id="user-content-fnref-iroh-v1" data-footnote-ref="" aria-describedby="footnote-label">21</a></sup>: QUIC with TLS 1.3, authenticated with public keys <sup><a href="#user-content-fn-rfc7250" id="user-content-fnref-rfc7250-2" data-footnote-ref="" aria-describedby="footnote-label">19</a></sup>; the server's key is the endpoint ID; ALPN <sup><a href="#user-content-fn-rfc7301" id="user-content-fnref-rfc7301-2" data-footnote-ref="" aria-describedby="footnote-label">20</a></sup> <code>h3</code></td>
+<td>One bidirectional stream per call, <a href="#callframing">call framing</a></td>
+</tr>
+<tr>
+<td><code>TRANSPORT_TOR</code></td>
+<td><code>&#x3C;v3 onion>.onion:port</code></td>
+<td>Version 3 onion service <sup><a href="#user-content-fn-tor-rend-spec" id="user-content-fnref-tor-rend-spec" data-footnote-ref="" aria-describedby="footnote-label">22</a></sup>, authenticated by its address</td>
+<td>One Tor stream per call, <a href="#callframing">call framing</a></td>
+</tr>
+<tr>
+<td><code>TRANSPORT_NYM</code></td>
+<td>Nym recipient address</td>
+<td>Nym end-to-end encryption to the recipient; replies over SURBs</td>
+<td>One Nym stream <sup><a href="#user-content-fn-nym-stream" id="user-content-fnref-nym-stream" data-footnote-ref="" aria-describedby="footnote-label">23</a></sup> per call, <a href="#callframing">call framing</a></td>
+</tr>
+</tbody>
+</table>
+<p>A <code>TRANSPORT_IROH</code> server MUST publish its addresses under its endpoint ID on the
+BitTorrent Mainline DHT, so that clients can discover the endpoint from the DHT.</p>
+<h3 id="call-framing"><a class="hanchor" href="#call-framing" aria-hidden="true" tabindex="-1">#</a>Call framing</h3>
+<p>Call framing follows the gRPC specification <sup><a href="#user-content-fn-grpc-http2" id="user-content-fnref-grpc-http2-2" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup> without HTTP/2, so that it runs
+on any bidirectional stream. The message frame, method paths and status codes are gRPC's.
+The path and status are carried as frames instead of in HTTP/2 headers and trailers.</p>
+<p>Each call is one bidirectional stream: an ordered, reliable sequence of bytes in each
+direction. A client opens a new stream for each call, and calls on different streams are
+independent.</p>
+<p>Each stream carries only frames:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>frame:  [&#x3C;flag> &#x3C;length> &#x3C;body>]</span></span>
+<span class="line"><span>bytes:    1      4        length</span></span></code></pre>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Frame</th>
+<th>Sent by</th>
+<th>Body</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0x00</code></td>
+<td>Message</td>
+<td>client, server</td>
+<td>A call's first frame: the method's gRPC path. Otherwise one protobuf message</td>
+</tr>
+<tr>
+<td><code>0x20</code></td>
+<td>Cancel</td>
+<td>client</td>
+<td>Empty; ends the call</td>
+</tr>
+<tr>
+<td><code>0x40</code></td>
+<td>Keepalive</td>
+<td>client, server</td>
+<td>Empty</td>
+</tr>
+<tr>
+<td><code>0x80</code></td>
+<td>Status</td>
+<td>server</td>
+<td>One byte, the gRPC code of the <a href="#errors">Errors</a> status; ends the call</td>
+</tr>
+</tbody>
+</table>
+<p>A frame's <code>length</code> is big-endian. A receiver MUST skip a frame whose flag it does not
+know.</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>// Client connects</span></span>
+<span class="line"><span>client->server  [&#x3C;0x00> &#x3C;length> &#x3C;/zcash.lightclient.v2.IndexService/GetServerInfo>] [&#x3C;0x00> &#x3C;length> &#x3C;GetServerInfoRequest>]</span></span>
+<span class="line"><span>server->client  [&#x3C;0x00> &#x3C;length> &#x3C;GetServerInfoResponse>] [&#x3C;0x80> &#x3C;1> &#x3C;status code>]</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>// Client catches up</span></span>
+<span class="line"><span>client->server  [&#x3C;0x00> &#x3C;length> &#x3C;/zcash.lightclient.v2.IndexService/GetCompactBlockRange>] [&#x3C;0x00> &#x3C;length> &#x3C;GetCompactBlockRangeRequest>]</span></span>
+<span class="line"><span>server->client  [&#x3C;0x00> &#x3C;length> &#x3C;GetCompactBlockRangeResponse>] ... [&#x3C;0x80> &#x3C;1> &#x3C;status code>]</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>// Client Initiates Tip of Chain Stream</span></span>
+<span class="line"><span>client->server  [&#x3C;0x00> &#x3C;length> &#x3C;/zcash.lightclient.v2.IndexService/StreamTip>] [&#x3C;0x00> &#x3C;length> &#x3C;StreamTipRequest>] [&#x3C;0x40> &#x3C;0>] ... [&#x3C;0x20> &#x3C;0>]</span></span>
+<span class="line"><span>server->client  [&#x3C;0x00> &#x3C;length> &#x3C;StreamTipResponse>] ... [&#x3C;0x40> &#x3C;0>] ... [&#x3C;0x00> &#x3C;length> &#x3C;StreamTipResponse>] ...</span></span></code></pre>
+<ol>
+<li>The client writes two message frames: the method's gRPC path, then the request.</li>
+<li>The server writes a message frame for each response, then a status frame.</li>
+<li>While the call is open, each side writes a keepalive frame whenever 30 seconds pass
+without it writing a frame. Either side MAY end a call on which it has received no
+frame for 90 seconds; a server does so with <code>RESOURCE_EXHAUSTED</code>.</li>
+<li>A client cancels a call with a cancel frame, or by closing or resetting its stream.
+The server stops work on the call and writes nothing further.</li>
+</ol>
+<h3 id="errors"><a class="hanchor" href="#errors" aria-hidden="true" tabindex="-1">#</a>Errors</h3>
+<p>Every response uses one of these status codes, with no message and no details:</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>OK                  success</span></span>
+<span class="line"><span>INVALID_ARGUMENT    request violates this specification</span></span>
+<span class="line"><span>NOT_FOUND           `StreamTipRequest.from` absent from the best chain</span></span>
+<span class="line"><span>OUT_OF_RANGE        height above the best tip, or a `StreamTipRequest.from` the server does not accept</span></span>
+<span class="line"><span>UNAVAILABLE         server not ready</span></span>
+<span class="line"><span>RESOURCE_EXHAUSTED  server limit exceeded</span></span>
+<span class="line"><span>UNIMPLEMENTED       method the server does not serve</span></span></code></pre>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>SEND_RESULT_ACCEPTED       accepted into the mempool</span></span>
+<span class="line"><span>SEND_RESULT_ALREADY_KNOWN  already in the mempool or on the best chain</span></span>
+<span class="line"><span>SEND_RESULT_REJECTED       any other outcome</span></span></code></pre>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>REJECT_REASON_EXPIRED       expiry height at or below the best tip</span></span>
+<span class="line"><span>REJECT_REASON_DOUBLE_SPEND  spends a nullifier or outpoint already spent on the best chain or in the mempool</span></span>
+<span class="line"><span>REJECT_REASON_FEE_TOO_LOW   fee below the ZIP 317 conventional fee</span></span>
+<span class="line"><span>REJECT_REASON_INVALID       any other failure</span></span></code></pre>
+<h3 id="versioning"><a class="hanchor" href="#versioning" aria-hidden="true" tabindex="-1">#</a>Versioning</h3>
+<p><code>protocol_version</code> is <code>2.MINOR.PATCH</code>. A client MUST refuse a server whose value does not
+parse or whose major version is not 2, and ignores <code>PATCH</code> (editorial changes to this
+ZIP).</p>
+<ul>
+<li><strong>Major:</strong> the package (<code>zcash.lightclient.v2</code>), which every method path carries. It
+changes only for an incompatible change.</li>
+<li><strong>Minor:</strong> the mandatory baseline. A server reporting <code>2.N</code> serves every mandatory
+method and field of 2.0 through 2.N.</li>
+<li><strong><code>capabilities</code>:</strong> everything optional. A capability that a later minor version makes
+mandatory stays listed.</li>
+</ul>
+<p>A minor version adds methods, fields, enum values, and capabilities; a new shielded pool
+is new fields, in the minor version of its network upgrade. It never removes or reuses a
+method name, field number, or enum value, changes a field's type or meaning, or makes a
+response invalid for a client of an earlier minor version. A client MUST NOT rely on a
+request field of 2.N unless the server reports at least 2.N.</p>
+<p>So that later minor versions stay compatible:</p>
+<ul>
+<li>a server MUST answer a method it does not serve or does not know with <code>UNIMPLEMENTED</code>;</li>
+<li>a client MUST ignore unknown fields, and a message whose <code>oneof</code> holds no case it
+knows;</li>
+<li>a client MUST skip a <code>TransportEndpoint</code> with an unknown <code>transport</code>, and treat an
+unknown <code>RejectReason</code> as <code>REJECT_REASON_INVALID</code> and an unknown <code>SendResult</code> as
+<code>SEND_RESULT_REJECTED</code>.</li>
+</ul>
+<p>Method names and <code>Capability</code> and <code>Transport</code> values are permanent. A method's meaning
+never changes incompatibly: a redesign is a new method.</p>
+<h3 id="version-history"><a class="hanchor" href="#version-history" aria-hidden="true" tabindex="-1">#</a>Version history</h3>
+<table>
+<thead>
+<tr>
+<th>Version</th>
+<th>Changes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2.0.0</td>
+<td>Initial version</td>
+</tr>
+</tbody>
+</table>
+<h3 id="rationale-for-the-wire-protocol"><a class="hanchor" href="#rationale-for-the-wire-protocol" aria-hidden="true" tabindex="-1">#</a>Rationale for the wire protocol</h3>
+<details>
+<summary>Click to show/hide</summary>
+<ul>
+<li><strong>iroh DHT lookup:</strong> a long-term priority for this protocol. A server named only by its
+endpoint ID and found through the Mainline DHT needs no fixed address, no domain name,
+and no lookup service run by a single operator. iroh's default lookup instead resolves
+through DNS servers run by its maintainers, and its DHT lookup is opt-in.</li>
+<li><strong>No free-text errors:</strong> they leak server and request state <sup><a href="#user-content-fn-issue-434" id="user-content-fnref-issue-434" data-footnote-ref="" aria-describedby="footnote-label">24</a></sup>.</li>
+</ul>
+</details>
+<h1 id="open-issues"><a class="hanchor" href="#open-issues" aria-hidden="true" tabindex="-1">#</a>Open issues</h1>
+<ul>
+<li>Parameter values: tree node level (8), segment length (1024), guaranteed tip stream depth (100),
+retrieval window and batch (16 segments, 4 requests), filter <math><mi>P</mi></math> (28).</li>
+<li>FlyClient for Zcash's difficulty adjustment: sampling parameters, and the checks on each
+path node's work, times and targets. The paper proves security only for epoch-based
+adjustment.</li>
+<li>Version 7 transactions (ZIP 248): <code>DigestNodes</code> and the verification procedure cover
+only version 5 and 6 txids, so a client cannot yet check <code>pq_vin</code> and <code>pq_vout</code> against
+a header.</li>
+<li>iroh DHT lookup: community-run DHT bootstrap nodes and pkarr relays for wallets.</li>
+<li>Whether a mandatory method can ever be removed within a major version.</li>
+</ul>
+<h1 id="appendix-frontier-example"><a class="hanchor" href="#appendix-frontier-example" aria-hidden="true" tabindex="-1">#</a>Appendix: Frontier example</h1>
+<p>This appendix is informative. Four blocks append 5, 2, 3, and 4 note commitments to an
+empty tree, shown to level 3.</p>
+<pre class="shiki shiki-themes github-light-high-contrast github-dark-high-contrast" style="--shiki-light:#0e1116;--shiki-dark:#f0f3f6;--shiki-light-bg:#ffffff;--shiki-dark-bg:#0a0c10" tabindex="0"><code><span class="line"><span>block 1: 5 actions, tree size 0 -> 5</span></span>
+<span class="line"><span>  2           &#x3C;##></span></span>
+<span class="line"><span>             /    \</span></span>
+<span class="line"><span>  1      [##]      [##]</span></span>
+<span class="line"><span>         /  \      /  \</span></span>
+<span class="line"><span>  0    [cm] [cm] [cm] [cm] &#x3C;cm>  .    .    .    .    .    .    .    .    .    .    .</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>block 2: 2 actions, tree size 5 -> 7</span></span>
+<span class="line"><span>  2           &#x3C;##></span></span>
+<span class="line"><span>             /    \</span></span>
+<span class="line"><span>  1       ##        ##       &#x3C;##></span></span>
+<span class="line"><span>         /  \      /  \      /  \</span></span>
+<span class="line"><span>  0     cm   cm   cm   cm   cm  [cm] &#x3C;cm>  .    .    .    .    .    .    .    .    .</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>block 3: 3 actions, tree size 7 -> 10</span></span>
+<span class="line"><span>  3                     &#x3C;##></span></span>
+<span class="line"><span>                     /        \</span></span>
+<span class="line"><span>  2            ##                 [##]</span></span>
+<span class="line"><span>             /    \              /    \</span></span>
+<span class="line"><span>  1       ##        ##        ##       [##]      &#x3C;##></span></span>
+<span class="line"><span>         /  \      /  \      /  \      /  \      /  \</span></span>
+<span class="line"><span>  0     cm   cm   cm   cm   cm   cm   cm  [cm] [cm] [cm]  .    .    .    .    .    .</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>block 4: 4 actions, tree size 10 -> 14</span></span>
+<span class="line"><span>  3                     &#x3C;##></span></span>
+<span class="line"><span>                     /        \</span></span>
+<span class="line"><span>  2            ##                  ##                 &#x3C;##></span></span>
+<span class="line"><span>             /    \              /    \              /    \</span></span>
+<span class="line"><span>  1       ##        ##        ##        ##        ##       [##]      &#x3C;##></span></span>
+<span class="line"><span>         /  \      /  \      /  \      /  \      /  \      /  \      /  \</span></span>
+<span class="line"><span>  0     cm   cm   cm   cm   cm   cm   cm   cm   cm   cm  [cm] [cm] [cm] [cm]  .    .</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span> cm   note commitment (a leaf, level 0)</span></span>
+<span class="line"><span> ##   node above the leaves, complete</span></span>
+<span class="line"><span> .    empty leaf</span></span>
+<span class="line"><span>&#x3C; >   on the frontier after the block</span></span>
+<span class="line"><span>[ ]   added or completed by the block, not on the frontier</span></span>
+<span class="line"><span>The number at the left of each row is its level.</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>TreeFrontier.nodes from GetFrontiers, were the next block the first of a segment:</span></span>
+<span class="line"><span></span></span>
+<span class="line"><span>after block   tree size s   nodes (32 bytes each)   level and index of each, from s</span></span>
+<span class="line"><span>1              5 = 0101b    [cm, ##]                (0,4) (2,0)</span></span>
+<span class="line"><span>2              7 = 0111b    [cm, ##, ##]            (0,6) (1,2) (2,0)</span></span>
+<span class="line"><span>3             10 = 1010b    [##, ##]                (1,4) (3,0)</span></span>
+<span class="line"><span>4             14 = 1110b    [##, ##, ##]            (1,6) (2,2) (3,0)</span></span></code></pre>
+<p><code>nodes</code> holds only the hashes, lowest level first. Neither level nor index is sent: the
+<math><mi>k</mi></math>th hash is for the <math><mi>k</mi></math>th 1 bit <math><mi>ℓ</mi></math> of <math><mi>s</mi><mtext>,</mtext></math> counting from the lowest, at index
+<math><mrow><mrow><mo fence="true" form="prefix" stretchy="false">⌊</mo><mi>s</mi><mi>/</mi><msup><mn>2</mn><mi>ℓ</mi></msup><mo fence="true" form="postfix" stretchy="false">⌋</mo></mrow><mo>−</mo><mn>1</mn><mtext>.</mtext></mrow></math></p>
+<p>The frontier has one node for each 1 bit of the tree size. When a block completes a
+frontier node's right sibling, the two hash into their parent, which replaces them: block 3
+replaces <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>0,6</mn><mo fence="true" form="postfix" stretchy="false">)</mo><mtext>,</mtext></mrow></math> <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>1,2</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> and <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>2,0</mn><mo fence="true" form="postfix" stretchy="false">)</mo></mrow></math> with <math><mrow><mo fence="true" form="prefix" stretchy="false">(</mo><mn>3,0</mn><mo fence="true" form="postfix" stretchy="false">)</mo><mtext>.</mtext></mrow></math></p>
+<h1 id="reference-implementation"><a class="hanchor" href="#reference-implementation" aria-hidden="true" tabindex="-1">#</a>Reference implementation</h1>
+<p>In progress: Zingod (server) and pepper-sync (client).</p>
+<h1 id="references"><a class="hanchor" href="#references" aria-hidden="true" tabindex="-1">#</a>References</h1>
+<section data-footnotes="" class="footnotes"><h2 class="sr-only" id="footnote-label"><a class="hanchor" href="#footnote-label" aria-hidden="true" tabindex="-1">#</a>Footnotes</h2>
+<ol>
+<li id="user-content-fn-bcp14">
+<p><a href="https://www.rfc-editor.org/info/bcp14">Information on BCP 14 — "RFC 2119: Key words for use in RFCs to Indicate Requirement Levels" and "RFC 8174: Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</a> <a href="#user-content-fnref-bcp14" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-protocol-merkletree">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#merkletree">Zcash Protocol Specification. Section 3.8: Note Commitment Trees</a> <a href="#user-content-fnref-protocol-merkletree" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-protocol-merkletree-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-protocol-merklepath">
+<p><a href="https://zips.z.cash/protocol/protocol.pdf#merklepath">Zcash Protocol Specification. Section 4.9: Merkle Path Validity</a> <a href="#user-content-fnref-protocol-merklepath" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-2006">
+<p><a href="/zip/2006/">ZIP 2006: Restricting Transfers into the Orchard Pool</a> <a href="#user-content-fnref-zip-2006" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0273">
+<p><a href="/zip/273/">ZIP 273: Post-Quantum Transparent Protocol</a> <a href="#user-content-fnref-zip-0273" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-zip-0273-2" data-footnote-backref="" aria-label="Back to reference 5-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-zip-0307">
+<p><a href="/zip/307/">ZIP 307: Light Client Protocol for Payment Detection</a> <a href="#user-content-fnref-zip-0307" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0280">
+<p><a href="/zip/280/">ZIP 280: Deployment of the NU8 Network Upgrade</a> <a href="#user-content-fnref-zip-0280" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0248">
+<p><a href="/zip/248/">ZIP 248: Extensible Transaction Format</a> <a href="#user-content-fnref-zip-0248" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-bip158">
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0158.mediawiki">BIP 158: Compact Block Filters for Light Clients</a> <a href="#user-content-fnref-bip158" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0244">
+<p><a href="/zip/244/">ZIP 244: Transaction Identifier Non-Malleability</a> <a href="#user-content-fnref-zip-0244" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0229">
+<p><a href="/zip/229/">ZIP 229: Version 6 Transaction Format</a> <a href="#user-content-fnref-zip-0229" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-flyclient">
+<p><a href="https://eprint.iacr.org/2019/226">Bünz, Kiffer, Luu, and Zamani. "FlyClient: Super-Light Clients for Cryptocurrencies." IEEE S&#x26;P 2020.</a> <a href="#user-content-fnref-flyclient" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0258">
+<p><a href="/zip/258/">ZIP 258: Deployment of the NU6.3 Network Upgrade</a> <a href="#user-content-fnref-zip-0258" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-zip-0221">
+<p><a href="/zip/221/">ZIP 221: FlyClient - Consensus-Layer Changes</a> <a href="#user-content-fnref-zip-0221" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-grpc-http2">
+<p><a href="https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md">gRPC over HTTP2</a> <a href="#user-content-fnref-grpc-http2" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-grpc-http2-2" data-footnote-backref="" aria-label="Back to reference 15-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-grpc-web">
+<p><a href="https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-WEB.md">gRPC Web</a> <a href="#user-content-fnref-grpc-web" data-footnote-backref="" aria-label="Back to reference 16" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-rfc9000">
+<p><a href="https://www.rfc-editor.org/rfc/rfc9000.html">RFC 9000: QUIC: A UDP-Based Multiplexed and Secure Transport</a> <a href="#user-content-fnref-rfc9000" data-footnote-backref="" aria-label="Back to reference 17" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-rfc9001">
+<p><a href="https://www.rfc-editor.org/rfc/rfc9001.html">RFC 9001: Using TLS to Secure QUIC</a> <a href="#user-content-fnref-rfc9001" data-footnote-backref="" aria-label="Back to reference 18" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-rfc7250">
+<p><a href="https://www.rfc-editor.org/rfc/rfc7250.html">RFC 7250: Using Raw Public Keys in TLS and DTLS</a> <a href="#user-content-fnref-rfc7250" data-footnote-backref="" aria-label="Back to reference 19" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-rfc7250-2" data-footnote-backref="" aria-label="Back to reference 19-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-rfc7301">
+<p><a href="https://www.rfc-editor.org/rfc/rfc7301.html">RFC 7301: TLS Application-Layer Protocol Negotiation Extension</a> <a href="#user-content-fnref-rfc7301" data-footnote-backref="" aria-label="Back to reference 20" class="data-footnote-backref">↩</a> <a href="#user-content-fnref-rfc7301-2" data-footnote-backref="" aria-label="Back to reference 20-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-iroh-v1">
+<p><a href="https://github.com/n0-computer/iroh">iroh, version 1.x (source code)</a> <a href="#user-content-fnref-iroh-v1" data-footnote-backref="" aria-label="Back to reference 21" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-tor-rend-spec">
+<p><a href="https://spec.torproject.org/rend-spec/">Tor Rendezvous Specification - Version 3</a> <a href="#user-content-fnref-tor-rend-spec" data-footnote-backref="" aria-label="Back to reference 22" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-nym-stream">
+<p><a href="https://nymtech.net/docs/developers/rust/stream/tutorial">Nym SDK: Mixnet streams</a> <a href="#user-content-fnref-nym-stream" data-footnote-backref="" aria-label="Back to reference 23" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="user-content-fn-issue-434">
+<p><a href="https://github.com/zcash/zips/issues/434">zips#434: Privacy upgrades to the Zcash light client protocol</a> <a href="#user-content-fnref-issue-434" data-footnote-backref="" aria-label="Back to reference 24" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section>
