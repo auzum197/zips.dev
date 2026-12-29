@@ -4,8 +4,25 @@
 export type Theme = "light" | "dark";
 const EVENT = "zd-theme";
 
+export function resolveTheme(): Theme {
+    try {
+        const stored = localStorage.getItem("zd-theme");
+        if (stored === "dark" || stored === "light")
+            return stored;
+    }
+    catch { }
+    return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
 export function currentTheme(): Theme {
     return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
+export function syncTheme(): Theme {
+    const c = document.documentElement.classList;
+    if (!c.contains("dark") && !c.contains("light"))
+        c.add(resolveTheme());
+    return currentTheme();
 }
 
 export function toggleTheme(): Theme {

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePagePathname } from "@/i18n/provider";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslations } from "next-intl";
 import { LOCALES, localeOfPath, localizeHref, stripLocale, type Locale } from "@/i18n/config";
@@ -34,7 +34,7 @@ export default function LangSwitch({ className }: {
     className?: string;
 }) {
     const t = useTranslations("Nav");
-    const pathname = usePathname();
+    const pathname = usePagePathname();
     const switchTo = useLanguageSwitch();
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
