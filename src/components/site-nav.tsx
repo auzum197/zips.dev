@@ -1,5 +1,5 @@
 "use client";
-import { usePathname } from "next/navigation";
+import { usePagePathname } from "@/i18n/provider";
 import { useEffect, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { stripLocale } from "@/i18n/config";
@@ -31,7 +31,7 @@ function currentHref(pathname: string): string | undefined {
 }
 export default function SiteNav() {
     const t = useTranslations("Nav");
-    const current = currentHref(usePathname());
+    const current = currentHref(usePagePathname());
     const nav = useRef<HTMLElement>(null);
     useEffect(() => {
         const el = nav.current;
