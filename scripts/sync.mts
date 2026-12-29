@@ -7,7 +7,7 @@ import yaml from "js-yaml";
 import { upstreamRefs, type LinkContext } from "../src/lib/links";
 import { loadEnv } from "./env.mjs";
 import { splitDiff } from "./patches.mjs";
-import { DOC_RE, docSlug, entryFiles, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
+import { DOC_RE, bodyHash, docSlug, entryFiles, isOpenPull, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
 import { RenderError, documentFields, extractHeadings, normalizeStatus, one, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "../src/lib/render";
 import { docutilsRst, docutilsVersion } from "./render-docutils.mjs";
 import { shikiAll } from "./render-shiki.mjs";
@@ -226,6 +226,7 @@ interface PrEntry {
 }
 interface GithubPull {
     number: number;
+    state?: string;
     title: string;
     body?: string | null;
     user?: { login?: string } | null;
@@ -276,7 +277,7 @@ async function main(): Promise<void> {
     interface RenderCache {
         version: number;
         docs: Record<string, { sha: string; rendered?: boolean }>;
-        previews: Record<string, { title: string; status: string }>;
+        previews: Record<string, { title: string; status: string; bodySha?: string }>;
     }
     const prevRenderCache = readJsonSafe<RenderCache>(renderCachePath);
     const prevDocsCache: RenderCache["docs"] = prevRenderCache?.version === RENDER_CACHE_VERSION ? prevRenderCache.docs ?? {} : {};
@@ -306,12 +307,16 @@ async function main(): Promise<void> {
     const failures: string[] = [];
     const missingAssets: string[] = [];
     const renderedHtml = new Map<string, string>();
+    const bodyShas = new Map<string, string>();
     let docsCacheHits = 0;
     for (const filename of files) {
         const slug = filename.replace(/\.(md|rst)$/i, "");
         const format: "md" | "rst" = /\.md$/i.test(filename) ? "md" : "rst";
         const raw = fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8");
-        const { meta: hdr } = parseHeader(raw);
+        const { meta: hdr, body } = parseHeader(raw);
+        const bSha = bodyHash(body);
+        if (bSha)
+            bodyShas.set(filename, bSha);
         const { number, ...fields } = documentFields(hdr, slug);
         const sha = shaFor(filename);
         docsCache[filename] = { sha };
@@ -529,8 +534,12 @@ async function main(): Promise<void> {
     /* Fetch one watched external PR (per-PR curation, no listing). Not mapped
      * to ZIPs — it documents another repository's documents and is rendered
      * in its own /external/<id>/<number>/ namespace. */
-    async function fetchWatchedPr(repo: string, number: number, source: WatchedPull): Promise<PrEntry> {
+    async function fetchWatchedPr(repo: string, number: number, source: WatchedPull): Promise<PrEntry | null> {
         const pr = await gh<GithubPull>(`https://api.github.com/repos/${repo}/pulls/${number}`);
+        if (!isOpenPull(pr)) {
+            console.warn(`sync: ${repo}#${number} is ${pr.state ?? "closed"}: /external/ does not show it; remove its entry from data/sources.yaml`);
+            return null;
+        }
         let files: GithubFile[] | null = null;
         try {
             files = await gh<GithubFile[]>(`https://api.github.com/repos/${repo}/pulls/${number}/files?per_page=100`);
@@ -621,7 +630,15 @@ async function main(): Promise<void> {
             let error: string | null = null;
             try {
                 pr = await fetchWatchedPr(entry.repo, entry.number, entry);
-                console.log(`sync: fetched ${key}`);
+                if (pr)
+                    console.log(`sync: fetched ${key}`);
+                else {
+                    const prefix = `pr-${entry.id}-${entry.number}-`;
+                    for (const f of fs.readdirSync(RENDERED)) {
+                        if (f.startsWith(prefix) && f.endsWith(".html"))
+                            fs.rmSync(path.join(RENDERED, f), { force: true });
+                    }
+                }
             }
             catch (e) {
                 error = errMessage(e);
@@ -651,8 +668,7 @@ async function main(): Promise<void> {
     /* The documents that zcash/zips has, merged or in an open pull request,
      * with the data that says which document each one is. A watched pull
      * request does not show a document that is here (scripts/watched.mts). */
-    const titleOf = (pr: PrEntry, filename: string): string | undefined => prevPreviewCache[`${pr.repo}:${pr.headSha ?? "nocommit"}:${filename}`]?.title;
-    const upstreamDocs: UpstreamDoc[] = zips.map((z) => ({ where: REPO, slug: z.slug, sha: shaFor(z.filename), title: z.title }));
+    const upstreamDocs: UpstreamDoc[] = zips.map((z) => ({ where: REPO, slug: z.slug, sha: shaFor(z.filename), bodySha: bodyShas.get(z.filename), title: z.title }));
     const noteUpstream = (pr: PrEntry, files: Array<{ filename: string; status: string }>): void => {
         for (const f of files) {
             if (!DOC_RE.test(f.filename) || f.status === "removed")
@@ -660,7 +676,7 @@ async function main(): Promise<void> {
             const where = `${REPO}#${pr.number}`;
             const slug = docSlug(f.filename);
             if (!upstreamDocs.some((u) => u.where === where && u.slug === slug))
-                upstreamDocs.push({ where, slug, sha: blobs.get(`${pr.repo}#${pr.number}:${f.filename}`), title: titleOf(pr, f.filename), headRepo: pr.headRepo });
+                upstreamDocs.push({ where, slug, sha: blobs.get(`${pr.repo}#${pr.number}:${f.filename}`), headRepo: pr.headRepo });
         }
     };
     for (const pr of prs)
@@ -668,12 +684,8 @@ async function main(): Promise<void> {
     const supersededPrs = new Set<PrEntry>();
     let previews = 0;
     let previewPrs = 0;
-    /* Phase 1 — resolve which documents each previewable PR changes, and from
-     * where. Sequential and cheap: a handful of API/patch/git calls per PR. */
     const previewJobs: PreviewJob[] = [];
     for (const pr of [...prs, ...externalPrs]) {
-        // Primary PRs need a ZIP/draft mapping to be worth previewing;
-        // external-source PRs are always previewed (curated list, few).
         if (!pr.source && !pr.mapped && !pr.claimed)
             continue;
         const fileKey = pr.source ? `${pr.source}-${pr.number}` : String(pr.number);
@@ -705,36 +717,11 @@ async function main(): Promise<void> {
             }
             if (!pr.source)
                 noteUpstream(pr, docFiles);
-            else {
-                const kept = pr.files.filter((file) => {
-                    const match = matchUpstream({ ...file, sha: blobs.get(`${pr.repo}#${pr.number}:${file.filename}`), title: titleOf(pr, file.filename) }, [pr.repo, pr.headRepo], upstreamDocs);
-                    if (!match)
-                        return true;
-                    if (!match.same) {
-                        console.warn(`sync: ${pr.repo}#${pr.number} ${file.filename}: ${match.by} has a document with this name, and no data says that it is the same one. /external/ shows it.`);
-                        return true;
-                    }
-                    console.warn(`sync: ${pr.repo}#${pr.number} ${file.filename} is in ${match.by} (${match.reason}): /external/ does not show it`);
-                    fs.rmSync(path.join(RENDERED, `pr-${fileKey}-${docSlug(file.filename)}.html`), { force: true });
-                    return false;
-                });
-                if (kept.length < pr.files.length) {
-                    pr.files = kept;
-                    docFiles = docFiles.filter((f) => kept.some((k) => k.filename === f.filename));
-                    if (noDocumentLeft(kept)) {
-                        console.warn(`sync: ${pr.repo}#${pr.number} has no document left: remove its entry from data/sources.yaml`);
-                        supersededPrs.add(pr);
-                        continue;
-                    }
-                }
-            }
             if (docFiles.length === 0)
                 continue;
             let pullHeadSha: string | null = null;
             const state: PreviewState = {
                 headSha,
-                // The vendor clone only knows the primary repo; an external PR
-                // must be fetchable from raw.githubusercontent.com instead.
                 getPullHead: async () => {
                     if (pullHeadSha)
                         return pullHeadSha;
@@ -754,15 +741,9 @@ async function main(): Promise<void> {
             console.warn(`sync: preview failed for PR ${pr.number}: ${errMessage(e).slice(0, 100)}`);
         }
     }
-    /* A watched pull request with every document in zcash/zips has no page;
-     * a source with no pull request left has none either. */
-    if (supersededPrs.size > 0) {
-        externalPrs.splice(0, externalPrs.length, ...externalPrs.filter((p) => !supersededPrs.has(p)));
-        externalSources.splice(0, externalSources.length, ...externalSources.filter((s) => s.error || externalPrs.some((p) => p.source === s.id)));
-    }
-    /* Phase 2 — fetch and render preview documents in parallel, skipping any
-     * whose (repo, head sha, file) identity already has rendered HTML. */
     let previewCacheHits = 0;
+    const previewTitles = new Map<string, string>();
+    const previewBodyShas = new Map<string, string>();
     /* A preview links to the PR's version of each document the PR changes,
      * and shows the PR's version of each image it adds or changes. */
     const previewLinks = (pr: PrEntry, headSha: string | null): LinkContext => {
@@ -784,12 +765,15 @@ async function main(): Promise<void> {
         const slug = docSlug(docFile.filename);
         const format: "md" | "rst" = /\.md$/i.test(docFile.filename) ? "md" : "rst";
         const cacheKey = `${pr.repo}:${state.headSha ?? "nocommit"}:${docFile.filename}`;
+        const metaKey = `${pr.repo}#${pr.number}:${docFile.filename}`;
         const htmlPath = path.join(RENDERED, `pr-${fileKey}-${slug}.html`);
         const cached = prevPreviewCache[cacheKey];
-        if (cached && fs.existsSync(htmlPath)) {
+        if (cached && cached.bodySha !== undefined && fs.existsSync(htmlPath)) {
             const html = fs.readFileSync(htmlPath, "utf8");
-            // Carry the entry forward so the cache keeps only live keys.
             previewCache[cacheKey] = cached;
+            previewTitles.set(metaKey, cached.title);
+            if (cached.bodySha)
+                previewBodyShas.set(metaKey, cached.bodySha);
             previewCacheHits++;
             return {
                 filename: docFile.filename,
@@ -827,6 +811,7 @@ async function main(): Promise<void> {
         if (doc === null)
             throw new Error("render failed");
         const { meta: hdr, html, headings } = doc;
+        const bSha = bodyHash(parseHeader(raw).body) ?? "";
         const entry: PreviewEntry = {
             filename: docFile.filename,
             slug,
@@ -836,7 +821,10 @@ async function main(): Promise<void> {
             format,
         };
         fs.writeFileSync(htmlPath, html);
-        previewCache[cacheKey] = { title: entry.title, status: entry.status };
+        previewCache[cacheKey] = { title: entry.title, status: entry.status, bodySha: bSha };
+        previewTitles.set(metaKey, entry.title);
+        if (bSha)
+            previewBodyShas.set(metaKey, bSha);
         return entry;
     };
     const results: Array<PreviewEntry | null> = new Array(previewJobs.length);
@@ -865,7 +853,58 @@ async function main(): Promise<void> {
         pr.previews = rendered;
         pr.preview = rendered[0] ?? null;
         pr.headSha = state.headSha;
-        previews += rendered.length;
+    }
+    for (const u of upstreamDocs) {
+        if (u.where === REPO)
+            continue;
+        const pr = prs.find((p) => `${REPO}#${p.number}` === u.where);
+        if (!pr)
+            continue;
+        const file = pr.files.find((f) => DOC_RE.test(f.filename) && docSlug(f.filename) === u.slug);
+        if (!file)
+            continue;
+        const metaKey = `${pr.repo}#${pr.number}:${file.filename}`;
+        u.title = previewTitles.get(metaKey) ?? u.title;
+        u.bodySha = previewBodyShas.get(metaKey) ?? u.bodySha;
+    }
+    for (const pr of externalPrs) {
+        const fileKey = `${pr.source}-${pr.number}`;
+        const kept = pr.files.filter((file) => {
+            const metaKey = `${pr.repo}#${pr.number}:${file.filename}`;
+            const match = matchUpstream({
+                ...file,
+                sha: blobs.get(metaKey),
+                bodySha: previewBodyShas.get(metaKey),
+                title: previewTitles.get(metaKey),
+            }, [pr.repo, pr.headRepo], upstreamDocs);
+            if (!match)
+                return true;
+            if (!match.same) {
+                console.warn(`sync: ${pr.repo}#${pr.number} ${file.filename}: ${match.by} has a document with this name, and no data says that it is the same one. /external/ shows it.`);
+                return true;
+            }
+            console.warn(`sync: ${pr.repo}#${pr.number} ${file.filename} is in ${match.by} (${match.reason}): /external/ does not show it`);
+            fs.rmSync(path.join(RENDERED, `pr-${fileKey}-${docSlug(file.filename)}.html`), { force: true });
+            delete previewCache[`${pr.repo}:${pr.headSha ?? "nocommit"}:${file.filename}`];
+            return false;
+        });
+        if (kept.length < pr.files.length) {
+            pr.files = kept;
+            pr.previews = pr.previews.filter((p) => kept.some((k) => k.filename === p.filename));
+            pr.preview = pr.previews[0] ?? null;
+            if (noDocumentLeft(kept)) {
+                console.warn(`sync: ${pr.repo}#${pr.number} has no document left: remove its entry from data/sources.yaml`);
+                supersededPrs.add(pr);
+            }
+        }
+    }
+    if (supersededPrs.size > 0)
+        externalPrs.splice(0, externalPrs.length, ...externalPrs.filter((p) => !supersededPrs.has(p)));
+    externalSources.splice(0, externalSources.length, ...externalSources.filter((s) => s.error || externalPrs.some((p) => p.source === s.id)));
+    for (const pr of [...prs, ...externalPrs]) {
+        if (pr.previews.length === 0)
+            continue;
+        previews += pr.previews.length;
         previewPrs++;
     }
     console.log(`sync: rendered ${previews} previews for ${previewPrs} PRs (${previewCacheHits} reused, ${previewJobs.length - previewCacheHits} rendered, concurrency ${Math.min(CONCURRENCY, previewJobs.length)})`);
