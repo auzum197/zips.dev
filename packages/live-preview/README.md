@@ -6,7 +6,8 @@ An editor extension for VS Code and VSCodium. It shows a draft ZIP beside the ed
 - Only the blocks that changed are replaced.
 - The preview scrolls with the editor.
 - The extension serves the static build itself on a free port of `127.0.0.1`.
-- A rendered diff compares the editor text with a commit, in a unified or a split layout.
+- Text selection, copy, right-click actions and in-preview find work inside the rendered page.
+- A rendered diff appears when viewing a diff editor or a tracked file that differs from the base commit.
 
 ## Build and install
 
@@ -21,18 +22,21 @@ codium --install-extension zipreader-live-preview.vsix
 
 ## Use
 
-Open a draft `.md` or `.rst` file and run one of these commands.
+Open a draft `.md` or `.rst` file or diff and run one of these commands.
 
 | Command | Result |
 | --- | --- |
-| `zipreader Live Preview: Open Beside` | The rendered draft |
+| `zipreader Live Preview: Open Beside` | The rendered draft, or the unified diff when opened from a diff editor |
 | `zipreader Live Preview: Rendered Diff, Unified` | Old and new blocks in one column |
 | `zipreader Live Preview: Rendered Diff, Split` | The old document on the left and the new one on the right |
 | `zipreader Live Preview: Compare With a Commit` | Sets the commit, branch or tag of the old side |
+| `zipreader Live Preview: Find` | Opens search inside the preview (`Ctrl+F` or `Cmd+F`) |
 
-The buttons at the top right of the preview change the mode.
+The diff controls and commands appear only when the active view is a diff editor or a file with changes relative to the base commit.
 
-The diff reads the old text with `git show`. It compares the rendered blocks, then the words inside each changed block. A file that the commit does not contain shows as added.
+Right-click in the preview to copy selected text, copy or open a link, select all text or open find.
+
+The diff reads the left side of a diff editor directly, or reads the base commit with `git show`. It compares the rendered blocks, then the words inside each changed block.
 
 ## Settings
 
