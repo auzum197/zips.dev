@@ -115,6 +115,13 @@ let scrollTimer: NodeJS.Timeout | undefined;
 let lastPosition = "";
 const clients = new Set<ServerResponse>();
 
+const isDirectLoopback = (request: IncomingMessage): boolean =>
+    (request.socket.remoteAddress === "127.0.0.1" || request.socket.remoteAddress === "::1")
+    && !request.headers["x-forwarded-for"]
+    && !request.headers["x-forwarded-host"];
+
+const hasLiveView = (): boolean => panel !== undefined || clients.size > 0;
+
 const setting = <T>(key: string, fallback: T): T => vscode.workspace.getConfiguration(SECTION).get<T>(key, fallback);
 
 const isDraftPath = (path: string): boolean => /\.(md|rst)$/i.test(path);
@@ -255,12 +262,20 @@ async function answer(context: vscode.ExtensionContext, root: string, request: I
         response.writeHead(204).end();
     }
     else if (path === "/__copy" && request.method === "POST") {
+        if (!isDirectLoopback(request)) {
+            response.writeHead(403).end();
+            return;
+        }
         const text = await body(request);
         if (text)
             await vscode.env.clipboard.writeText(text);
         response.writeHead(204).end();
     }
     else if (path === "/__open" && request.method === "POST") {
+        if (!isDirectLoopback(request)) {
+            response.writeHead(403).end();
+            return;
+        }
         const href = (await body(request)).trim();
         if (/^https?:\/\//i.test(href))
             await vscode.env.openExternal(vscode.Uri.parse(href));
@@ -288,6 +303,7 @@ function start(context: vscode.ExtensionContext): Promise<void> {
     if (server)
         return Promise.resolve();
     const root = resolve(setting("site", "") || join(context.extensionPath, "site"));
+    const wantedPort = Math.max(0, Math.min(65535, Math.floor(setting("port", 0))));
     const created = createServer((request, response) => {
         answer(context, root, request, response).catch((error: unknown) => {
             if (!response.headersSent)
@@ -297,8 +313,12 @@ function start(context: vscode.ExtensionContext): Promise<void> {
     });
     server = created;
     return new Promise((done, fail) => {
-        created.once("error", fail);
-        created.listen(0, "127.0.0.1", () => {
+        created.once("error", (error) => {
+            if (server === created)
+                server = undefined;
+            fail(error);
+        });
+        created.listen(wantedPort, "127.0.0.1", () => {
             port = (created.address() as AddressInfo).port;
             done();
         });
@@ -431,7 +451,7 @@ function locate(document: vscode.TextDocument, line: number): Position {
 function scheduleScroll(editor: vscode.TextEditor | undefined): void {
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => {
-        if (!panel || !editor || !draft || editor.document !== draft)
+        if (!hasLiveView() || !editor || !draft || editor.document !== draft)
             return;
         const range = editor.visibleRanges[0];
         if (!range)
@@ -446,18 +466,18 @@ function scheduleScroll(editor: vscode.TextEditor | undefined): void {
     }, SCROLL_DELAY_MS);
 }
 
-async function open(context: vscode.ExtensionContext, wanted: Mode | "auto"): Promise<void> {
+async function prepareView(context: vscode.ExtensionContext, wanted: Mode | "auto"): Promise<boolean> {
     await syncTarget(true, true);
     if (!draft) {
         void vscode.window.showErrorMessage(`${TITLE}: open a draft .md or .rst file first.`);
-        return;
+        return false;
     }
     try {
         await start(context);
     }
     catch (error) {
         void vscode.window.showErrorMessage(`${TITLE}: the local server did not start. ${error instanceof Error ? error.message : String(error)}`);
-        return;
+        return false;
     }
     const targetMode: Mode = wanted === "auto"
         ? (diffOriginal ? "unified" : "preview")
@@ -465,6 +485,12 @@ async function open(context: vscode.ExtensionContext, wanted: Mode | "auto"): Pr
     if (targetMode !== "preview" && hasDiff)
         baseSerial++;
     setMode(targetMode);
+    return true;
+}
+
+async function open(context: vscode.ExtensionContext, wanted: Mode | "auto"): Promise<void> {
+    if (!(await prepareView(context, wanted)))
+        return;
     if (panel) {
         panel.reveal(vscode.ViewColumn.Beside, true);
         return;
@@ -478,18 +504,25 @@ async function open(context: vscode.ExtensionContext, wanted: Mode | "auto"): Pr
         if (panel?.active)
             setContexts(hasDiff, inGit);
         else
-            void syncTarget(false, Boolean(panel));
+            void syncTarget(false, hasLiveView());
     });
     panel.onDidDispose(() => {
         panel = undefined;
-        void syncTarget(false, false);
+        void syncTarget(false, hasLiveView());
     });
+}
+
+async function openInBrowser(context: vscode.ExtensionContext): Promise<void> {
+    if (!(await prepareView(context, "auto")))
+        return;
+    await vscode.env.openExternal(vscode.Uri.parse(`http://127.0.0.1:${port}/__live`));
 }
 
 export function activate(context: vscode.ExtensionContext): void {
     void syncTarget(false, false);
     context.subscriptions.push(
         vscode.commands.registerCommand(`${SECTION}.open`, () => open(context, "auto")),
+        vscode.commands.registerCommand(`${SECTION}.openInBrowser`, () => openInBrowser(context)),
         vscode.commands.registerCommand(`${SECTION}.diffUnified`, () => open(context, "unified")),
         vscode.commands.registerCommand(`${SECTION}.diffSplit`, () => open(context, "split")),
         vscode.commands.registerCommand(`${SECTION}.find`, () => {
@@ -504,7 +537,7 @@ export function activate(context: vscode.ExtensionContext): void {
             gitCache = undefined;
             diffOriginal = undefined;
             diffRefLabel = "";
-            if (panel && draft && isDraftFile(draft)) {
+            if (hasLiveView() && draft && isDraftFile(draft)) {
                 const info = await readGitState(draft, true);
                 hasDiff = info.inGit && hasTextDiff(draft.getText(), info.baseText, info.tracked);
                 inGit = info.inGit;
@@ -515,20 +548,20 @@ export function activate(context: vscode.ExtensionContext): void {
                 send("change", state());
             }
             else {
-                await syncTarget(true, Boolean(panel));
+                await syncTarget(true, hasLiveView());
             }
         }),
         vscode.workspace.onDidChangeConfiguration((event) => {
             if (!event.affectsConfiguration(SECTION))
                 return;
             gitCache = undefined;
-            void syncTarget(true, Boolean(panel));
+            void syncTarget(true, hasLiveView());
         }),
         vscode.workspace.onDidSaveTextDocument((document) => {
             if (document !== draft && vscode.window.activeTextEditor?.document !== document)
                 return;
             gitCache = undefined;
-            void syncTarget(true, Boolean(panel));
+            void syncTarget(true, hasLiveView());
         }),
         vscode.workspace.onDidChangeTextDocument((event) => {
             if (event.contentChanges.length === 0)
@@ -541,7 +574,7 @@ export function activate(context: vscode.ExtensionContext): void {
             clearTimeout(editTimer);
             editTimer = setTimeout(() => {
                 refreshActiveDiffInMemory(event.document);
-                if (panel && event.document === draft) {
+                if (hasLiveView() && event.document === draft) {
                     serial++;
                     send("change", state());
                 }
@@ -549,22 +582,22 @@ export function activate(context: vscode.ExtensionContext): void {
         }),
         vscode.window.onDidChangeTextEditorVisibleRanges((event) => scheduleScroll(event.textEditor)),
         vscode.window.onDidChangeActiveTextEditor((editor) => {
-            void syncTarget(false, Boolean(panel));
-            if (panel && editor) {
+            void syncTarget(false, hasLiveView());
+            if (hasLiveView() && editor) {
                 lastPosition = "";
                 scheduleScroll(editor);
             }
         }),
         vscode.window.tabGroups.onDidChangeTabs(() => {
-            void syncTarget(false, Boolean(panel));
+            void syncTarget(false, hasLiveView());
         }),
         vscode.window.tabGroups.onDidChangeTabGroups(() => {
-            void syncTarget(false, Boolean(panel));
+            void syncTarget(false, hasLiveView());
         }),
         vscode.window.onDidChangeWindowState((windowState) => {
             if (windowState.focused) {
                 gitCache = undefined;
-                void syncTarget(true, Boolean(panel));
+                void syncTarget(true, hasLiveView());
             }
         }),
         { dispose: deactivate },

@@ -27,6 +27,7 @@ Open a draft `.md` or `.rst` file or diff and run one of these commands.
 | Command | Result |
 | --- | --- |
 | `zipreader Live Preview: Open Beside` | The rendered draft, or the unified diff when opened from a diff editor |
+| `zipreader Live Preview: Open in Browser` | Opens the live preview in the default browser on `127.0.0.1` |
 | `zipreader Live Preview: Rendered Diff, Unified` | Old and new blocks in one column |
 | `zipreader Live Preview: Rendered Diff, Split` | The old document on the left and the new one on the right |
 | `zipreader Live Preview: Compare With a Commit` | Sets the commit, branch or tag of the old side |
@@ -45,3 +46,4 @@ The diff reads the left side of a diff editor directly, or reads the base commit
 | `zipreaderLivePreview.site` | empty | Folder of a static zipreader build that replaces the one inside the extension |
 | `zipreaderLivePreview.delay` | `250` | Milliseconds between the last key and the update |
 | `zipreaderLivePreview.base` | `HEAD` | Commit, branch or tag of the old side of the diff |
+| `zipreaderLivePreview.port` | `0` | Local TCP port on `127.0.0.1`, where `0` picks a free port |

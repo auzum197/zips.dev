@@ -44,6 +44,7 @@ const SETTLE_MS = 50;
 const SETTLE_TRIES = 300;
 const ANCHOR = 0.3;
 const MODES: Mode[] = ["preview", "unified", "split"];
+const IN_WEBVIEW = window.self !== window.top;
 const MAC = /Mac|iPhone|iPad/i.test(navigator.platform);
 const MOD_LABEL = MAC ? "\u2318" : "Ctrl+";
 const STYLE = `#site-header,#page>footer,main>div.fixed{display:none!important}
@@ -273,7 +274,7 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 function wirePage(page: Document): void {
-    if (wired.has(page))
+    if (!IN_WEBVIEW || wired.has(page))
         return;
     wired.add(page);
     page.addEventListener("keydown", handleKeydown, true);
@@ -541,12 +542,14 @@ findPrev.addEventListener("click", () => stepMatch(-1));
 findNext.addEventListener("click", () => stepMatch(1));
 findClose.addEventListener("click", () => closeFind());
 
-document.addEventListener("keydown", handleKeydown, true);
-document.addEventListener("mousedown", (event) => {
-    if (!menu.hidden && !menu.contains(event.target as Node))
-        hideMenu();
-});
-window.addEventListener("blur", () => hideMenu());
+if (IN_WEBVIEW) {
+    document.addEventListener("keydown", handleKeydown, true);
+    document.addEventListener("mousedown", (event) => {
+        if (!menu.hidden && !menu.contains(event.target as Node))
+            hideMenu();
+    });
+    window.addEventListener("blur", () => hideMenu());
+}
 
 view.addEventListener("load", prepare);
 setInterval(prepare, 300);
@@ -554,4 +557,5 @@ setInterval(prepare, 300);
 const events = new EventSource("/__events");
 events.addEventListener("change", (event) => void update(JSON.parse((event as MessageEvent<string>).data) as State));
 events.addEventListener("pos", (event) => scrollTo(JSON.parse((event as MessageEvent<string>).data) as Position));
-events.addEventListener("find", () => openFind());
+if (IN_WEBVIEW)
+    events.addEventListener("find", () => openFind());
