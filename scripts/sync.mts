@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import { upstreamRefs, type LinkContext } from "../src/lib/links";
 import { loadEnv } from "./env.mjs";
+import { createGitHubClient, GITHUB_CONCURRENCY, mapPool } from "./github.mjs";
 import { splitDiff } from "./patches.mjs";
 import { DOC_RE, bodyHash, docSlug, entryFiles, isOpenPull, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
 import { RenderError, documentFields, extractHeadings, normalizeStatus, one, parseHeader, renderDocument, stripTags, wordCount, type Heading, type MetaValue, type RenderedDocument } from "../src/lib/render";
@@ -38,10 +39,28 @@ const readJsonSafe = <T,>(p: string): T | null => {
         return null;
     }
 };
-const commit = git(["rev-parse", "HEAD"]);
+const writeIfChanged = (filePath: string, content: string): boolean => {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, "utf8") === content)
+        return false;
+    fs.writeFileSync(filePath, content);
+    return true;
+};
+const copyIfChanged = (src: string, dest: string): boolean => {
+    const next = fs.readFileSync(src);
+    if (fs.existsSync(dest) && Buffer.compare(fs.readFileSync(dest), next) === 0)
+        return false;
+    fs.writeFileSync(dest, next);
+    return true;
+};
+const hasVendor = fs.existsSync(ZIPS_DIR);
+const forceFull = process.env.SYNC_FORCE_FULL === "1" || process.env.SYNC_FORCE_FULL === "true";
+const prevMeta = readJsonSafe<{ commit?: string; syncedAt?: string }>(path.join(CONTENT, "meta.json"));
+const commit = hasVendor ? git(["rev-parse", "HEAD"]) : (prevMeta?.commit ?? "");
+if (!commit)
+    throw new Error("sync: vendor/zips is missing and content/meta.json has no commit");
 const commitShort = commit.slice(0, 10);
-const syncedAt = new Date().toISOString();
-console.log(`sync: upstream ${REPO} @ ${commitShort}`);
+const nowIso = new Date().toISOString();
+console.log(`sync: upstream ${REPO} @ ${commitShort}${hasVendor ? "" : " (reusing committed ZIP snapshots)"}`);
 interface UpgradesFile {
     networks?: unknown[];
     upgrades?: Array<{ id: string; zips?: number[]; activations?: Record<string, { height?: number; date?: unknown }> }>;
@@ -101,33 +120,40 @@ const watchedPulls: WatchedPull[] = (loadYaml<SourcesFile>("sources.yaml").pulls
 if (watchedPulls.length > 0)
     console.log(`sync: watching ${watchedPulls.length} external PR(s): ${watchedPulls.map((p) => `${p.repo}#${p.number}`).join(", ")}`);
 const crossrefFor = (slug: string): unknown => crossrefsYaml.zips?.[slug] ?? crossrefsYaml.zips?.[String(Number((slug.match(/(\d+)/) ?? [])[1] ?? ""))] ?? null;
-const files = fs
-    .readdirSync(ZIPS_DIR)
-    .filter((f) => /\.(md|rst)$/i.test(f))
-    .filter((f) => !/^zip-(template|guide)/i.test(f))
-    .sort();
-/* public/upstream holds the images the documents show: the files next to
- * them in zips/, and static/assets/images, which upstream publishes under
- * assets/images. A PNG with an SVG of the same name stays out; the pages
- * show the SVG. */
+const files = hasVendor
+    ? fs
+        .readdirSync(ZIPS_DIR)
+        .filter((f) => /\.(md|rst)$/i.test(f))
+        .filter((f) => !/^zip-(template|guide)/i.test(f))
+        .sort()
+    : [];
 const IMAGES_DIR = path.join(VENDOR, "static", "assets", "images");
 const IMAGE_RE = /\.(png|svg|jpe?g|gif|webp)$/i;
 const assetNames = new Set<string>();
-for (const f of fs.readdirSync(ZIPS_DIR)) {
-    if (!/\.(md|rst)$/i.test(f)) {
-        fs.copyFileSync(path.join(ZIPS_DIR, f), path.join(UPSTREAM_ASSETS, f));
-        assetNames.add(f);
+let assetsChanged = false;
+if (hasVendor) {
+    for (const f of fs.readdirSync(ZIPS_DIR)) {
+        if (!/\.(md|rst)$/i.test(f)) {
+            if (copyIfChanged(path.join(ZIPS_DIR, f), path.join(UPSTREAM_ASSETS, f)))
+                assetsChanged = true;
+            assetNames.add(f);
+        }
+    }
+    if (fs.existsSync(IMAGES_DIR)) {
+        const images = fs.readdirSync(IMAGES_DIR).filter((f) => IMAGE_RE.test(f) && !assetNames.has(f));
+        const svgs = new Set([...assetNames, ...images].filter((f) => /\.svg$/i.test(f)));
+        for (const f of images) {
+            if (/\.png$/i.test(f) && svgs.has(f.replace(/\.png$/i, ".svg")))
+                continue;
+            if (copyIfChanged(path.join(IMAGES_DIR, f), path.join(UPSTREAM_ASSETS, f)))
+                assetsChanged = true;
+            assetNames.add(f);
+        }
     }
 }
-if (fs.existsSync(IMAGES_DIR)) {
-    const images = fs.readdirSync(IMAGES_DIR).filter((f) => IMAGE_RE.test(f) && !assetNames.has(f));
-    const svgs = new Set([...assetNames, ...images].filter((f) => /\.svg$/i.test(f)));
-    for (const f of images) {
-        if (/\.png$/i.test(f) && svgs.has(f.replace(/\.png$/i, ".svg")))
-            continue;
-        fs.copyFileSync(path.join(IMAGES_DIR, f), path.join(UPSTREAM_ASSETS, f));
+else if (fs.existsSync(UPSTREAM_ASSETS)) {
+    for (const f of fs.readdirSync(UPSTREAM_ASSETS))
         assetNames.add(f);
-    }
 }
 /** Fail fast when the RST renderer is unusable, before anything is written.
  *  Without this, a machine without docutils turns every RST ZIP into an error
@@ -268,147 +294,156 @@ interface ExternalSource {
 }
 
 async function main(): Promise<void> {
-    /* Render cache, keyed by input identity: canonical documents by git blob
-     * sha, PR previews by (repo, head sha, file). Warm runs skip the renderer
-     * for everything unchanged — typically all but a handful of files. Bump
-     * RENDER_CACHE_VERSION whenever the render pipeline itself changes. */
     const RENDER_CACHE_VERSION = 2;
     const renderCachePath = path.join(CONTENT, "render-cache.json");
+    interface PrFilesCacheEntry {
+        headSha: string;
+        baseCommit: string;
+        blobs: Record<string, string>;
+    }
     interface RenderCache {
         version: number;
-        docs: Record<string, { sha: string; rendered?: boolean }>;
+        docs: Record<string, { sha: string; rendered?: boolean; bodySha?: string }>;
         previews: Record<string, { title: string; status: string; bodySha?: string }>;
+        prFiles?: Record<string, PrFilesCacheEntry>;
     }
     const prevRenderCache = readJsonSafe<RenderCache>(renderCachePath);
     const prevDocsCache: RenderCache["docs"] = prevRenderCache?.version === RENDER_CACHE_VERSION ? prevRenderCache.docs ?? {} : {};
     const prevPreviewCache: RenderCache["previews"] = prevRenderCache?.version === RENDER_CACHE_VERSION ? prevRenderCache.previews ?? {} : {};
+    const prevPrFilesCache: Record<string, PrFilesCacheEntry> = prevRenderCache?.version === RENDER_CACHE_VERSION ? prevRenderCache.prFiles ?? {} : {};
     const docsCache: RenderCache["docs"] = {};
     const previewCache: RenderCache["previews"] = {};
+    const prFilesCache: Record<string, PrFilesCacheEntry> = {};
+    let contentChanged = assetsChanged;
     const tree: Record<string, string> = {};
-    for (const line of git(["ls-tree", "-r", "HEAD", "--", "zips"]).split("\n")) {
-        const entry = line.match(/^[^ ]+ blob ([0-9a-f]{40})\t(.+)$/);
-        if (entry)
-            tree[entry[2]] = entry[1];
+    if (hasVendor) {
+        for (const line of git(["ls-tree", "-r", "HEAD", "--", "zips"]).split("\n")) {
+            const entry = line.match(/^[^ ]+ blob ([0-9a-f]{40})\t(.+)$/);
+            if (entry)
+                tree[entry[2]] = entry[1];
+        }
     }
-    const shaFor = (filename: string): string => tree[`zips/${filename}`] ?? git(["hash-object", path.join(ZIPS_DIR, filename)]);
-    // The rst subprocess is only needed for documents that will actually render.
-    if (files.some((f) => /\.rst$/i.test(f) && (prevDocsCache[f]?.sha !== shaFor(f) || !prevDocsCache[f]?.rendered)))
+    const shaFor = (filename: string): string => hasVendor
+        ? (tree[`zips/${filename}`] ?? git(["hash-object", path.join(ZIPS_DIR, filename)]))
+        : (prevDocsCache[filename]?.sha ?? "");
+    if (hasVendor && files.some((f) => /\.rst$/i.test(f) && (prevDocsCache[f]?.sha !== shaFor(f) || !prevDocsCache[f]?.rendered)))
         preflightRst();
-    /* The page of each document, for the links between documents. A file
-     * with a numeric ZIP header is at /zip/<n>/, the rest are drafts. */
     const routes = new Map<string, string>();
-    for (const filename of files) {
-        const slug = filename.replace(/\.(md|rst)$/i, "");
-        const zip = String(parseHeader(fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8")).meta?.zip ?? "");
-        routes.set(slug.toLowerCase(), /^\d+$/.test(zip) ? `/zip/${parseInt(zip, 10)}/` : `/drafts/${slug}/`);
-    }
-    const linkContext: LinkContext = { routes, assets: assetNames };
     const zips: ZipDoc[] = [];
     const failures: string[] = [];
     const missingAssets: string[] = [];
     const renderedHtml = new Map<string, string>();
     const bodyShas = new Map<string, string>();
     let docsCacheHits = 0;
-    for (const filename of files) {
-        const slug = filename.replace(/\.(md|rst)$/i, "");
-        const format: "md" | "rst" = /\.md$/i.test(filename) ? "md" : "rst";
-        const raw = fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8");
-        const { meta: hdr, body } = parseHeader(raw);
-        const bSha = bodyHash(body);
-        if (bSha)
-            bodyShas.set(filename, bSha);
-        const { number, ...fields } = documentFields(hdr, slug);
-        const sha = shaFor(filename);
-        docsCache[filename] = { sha };
-        const htmlPath = path.join(RENDERED, `${slug}.html`);
-        const cached = prevDocsCache[filename];
-        let html: string;
-        let renderedOk: boolean;
-        if (cached && cached.sha === sha && cached.rendered && fs.existsSync(htmlPath)) {
-            html = fs.readFileSync(htmlPath, "utf8");
-            renderedOk = true;
-            docsCacheHits++;
+    if (hasVendor) {
+        for (const filename of files) {
+            const slug = filename.replace(/\.(md|rst)$/i, "");
+            const zip = String(parseHeader(fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8")).meta?.zip ?? "");
+            routes.set(slug.toLowerCase(), /^\d+$/.test(zip) ? `/zip/${parseInt(zip, 10)}/` : `/drafts/${slug}/`);
         }
-        else {
-            const doc = await render(raw, format, linkContext, slug);
-            html = doc === null ? `<p class="render-error">This document could not be rendered (RST conversion failed). <a href="https://github.com/${REPO}/blob/${commit}/zips/${filename}">Read the source on GitHub.</a></p>` : doc.html;
-            renderedOk = doc !== null;
-            if (doc === null)
-                failures.push(filename);
-            // Only re-rendered documents are written back; cache hits keep
-            // the file already on disk.
-            renderedHtml.set(slug, html);
+        const linkContext: LinkContext = { routes, assets: assetNames };
+        for (const filename of files) {
+            const slug = filename.replace(/\.(md|rst)$/i, "");
+            const format: "md" | "rst" = /\.md$/i.test(filename) ? "md" : "rst";
+            const raw = fs.readFileSync(path.join(ZIPS_DIR, filename), "utf8");
+            const { meta: hdr, body } = parseHeader(raw);
+            const bSha = bodyHash(body);
+            if (bSha)
+                bodyShas.set(filename, bSha);
+            const { number, ...fields } = documentFields(hdr, slug);
+            const sha = shaFor(filename);
+            docsCache[filename] = bSha ? { sha, bodySha: bSha } : { sha };
+            const htmlPath = path.join(RENDERED, `${slug}.html`);
+            const cached = prevDocsCache[filename];
+            let html: string;
+            let renderedOk: boolean;
+            if (cached && cached.sha === sha && cached.rendered && fs.existsSync(htmlPath)) {
+                html = fs.readFileSync(htmlPath, "utf8");
+                renderedOk = true;
+                docsCacheHits++;
+            }
+            else {
+                const doc = await render(raw, format, linkContext, slug);
+                html = doc === null ? `<p class="render-error">This document could not be rendered (RST conversion failed). <a href="https://github.com/${REPO}/blob/${commit}/zips/${filename}">Read the source on GitHub.</a></p>` : doc.html;
+                renderedOk = doc !== null;
+                if (doc === null)
+                    failures.push(filename);
+                renderedHtml.set(slug, html);
+            }
+            docsCache[filename].rendered = renderedOk;
+            for (const ref of upstreamRefs(html)) {
+                if (!assetNames.has(ref))
+                    missingAssets.push(`${filename}: ${ref}`);
+            }
+            const pullRequestRaw = hdr?.pull_request;
+            const pullRequests = (Array.isArray(pullRequestRaw) ? pullRequestRaw : pullRequestRaw ? [pullRequestRaw] : [])
+                .map((s) => {
+                const m = String(s).match(/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/);
+                return m ? `https://github.com/${REPO}/pull/${m[1]}` : null;
+            })
+                .filter((u): u is string => Boolean(u));
+            zips.push({
+                slug,
+                number,
+                displayNumber: number === null ? "???" : String(number),
+                kind: number === null ? "draft" : "zip",
+                filename,
+                format,
+                ...fields,
+                pullRequests,
+                upstreamPath: `zips/${filename}`,
+                upstreamUrl: `${COMMIT_BASE}/blob/${commit}/zips/${filename}`,
+                headings: extractHeadings(html),
+                wordCount: wordCount(html),
+                rendered: renderedOk,
+            });
         }
-        docsCache[filename].rendered = renderedOk;
-        for (const ref of upstreamRefs(html)) {
-            if (!assetNames.has(ref))
-                missingAssets.push(`${filename}: ${ref}`);
-        }
-        const pullRequestRaw = hdr?.pull_request;
-        const pullRequests = (Array.isArray(pullRequestRaw) ? pullRequestRaw : pullRequestRaw ? [pullRequestRaw] : [])
-            .map((s) => {
-            const m = String(s).match(/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/);
-            return m ? `https://github.com/${REPO}/pull/${m[1]}` : null;
-        })
-            .filter((u): u is string => Boolean(u));
-        zips.push({
-            slug,
-            number,
-            displayNumber: number === null ? "???" : String(number),
-            kind: number === null ? "draft" : "zip",
-            filename,
-            format,
-            ...fields,
-            pullRequests,
-            upstreamPath: `zips/${filename}`,
-            upstreamUrl: `${COMMIT_BASE}/blob/${commit}/zips/${filename}`,
-            headings: extractHeadings(html),
-            wordCount: wordCount(html),
-            rendered: renderedOk,
+        zips.sort((a, b) => {
+            if (a.kind !== b.kind)
+                return a.kind === "zip" ? -1 : 1;
+            if (a.number !== null && b.number !== null)
+                return a.number - b.number;
+            return a.slug.localeCompare(b.slug);
         });
-        renderedHtml.set(slug, html);
+        console.log(`sync: parsed ${zips.length} documents (${zips.filter((z) => z.kind === "zip").length} ZIPs, ${zips.filter((z) => z.kind === "draft").length} drafts), ${failures.length} render failures, ${docsCacheHits} reused from render cache`);
+        if (failures.length) {
+            console.warn(`sync: failed: ${failures.join(", ")}`);
+            if (!ALLOW_RENDER_FAILURES)
+                throw new Error(`sync: ${failures.length} document(s) failed to render; nothing was written. Fix the renderer, or set SYNC_ALLOW_RENDER_FAILURES=1 to publish error stubs for them.`);
+        }
+        if (missingAssets.length)
+            throw new Error(`sync: ${missingAssets.length} link(s) to a file that is not in public/upstream; nothing was written. ${missingAssets.slice(0, 10).join(", ")}`);
+        for (const [slug, html] of renderedHtml) {
+            if (writeIfChanged(path.join(RENDERED, `${slug}.html`), html))
+                contentChanged = true;
+        }
     }
-    zips.sort((a, b) => {
-        if (a.kind !== b.kind)
-            return a.kind === "zip" ? -1 : 1;
-        if (a.number !== null && b.number !== null)
-            return a.number - b.number;
-        return a.slug.localeCompare(b.slug);
-    });
-    console.log(`sync: parsed ${zips.length} documents (${zips.filter((z) => z.kind === "zip").length} ZIPs, ${zips.filter((z) => z.kind === "draft").length} drafts), ${failures.length} render failures, ${docsCacheHits} reused from render cache`);
-    if (failures.length) {
-        console.warn(`sync: failed: ${failures.join(", ")}`);
-        if (!ALLOW_RENDER_FAILURES)
-            throw new Error(`sync: ${failures.length} document(s) failed to render; nothing was written. Fix the renderer, or set SYNC_ALLOW_RENDER_FAILURES=1 to publish error stubs for them.`);
+    else {
+        const prevZipsSnapshot = readJsonSafe<{ commit?: string; zips?: ZipDoc[] }>(path.join(CONTENT, "zips.json"));
+        if (!Array.isArray(prevZipsSnapshot?.zips))
+            throw new Error("sync: vendor/zips is missing and content/zips.json could not be read");
+        for (const z of prevZipsSnapshot.zips) {
+            zips.push(z);
+            routes.set(z.slug.toLowerCase(), z.number !== null ? `/zip/${z.number}/` : `/drafts/${z.slug}/`);
+            const cached = prevDocsCache[z.filename];
+            if (cached) {
+                docsCache[z.filename] = cached;
+                if (cached.bodySha)
+                    bodyShas.set(z.filename, cached.bodySha);
+            }
+        }
+        console.log(`sync: reused ${zips.length} committed documents (${zips.filter((z) => z.kind === "zip").length} ZIPs, ${zips.filter((z) => z.kind === "draft").length} drafts)`);
     }
-    if (missingAssets.length)
-        throw new Error(`sync: ${missingAssets.length} link(s) to a file that is not in public/upstream; nothing was written. ${missingAssets.slice(0, 10).join(", ")}`);
-    for (const [slug, html] of renderedHtml)
-        fs.writeFileSync(path.join(RENDERED, `${slug}.html`), html);
     const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
-    const ghHeaders: Record<string, string> = {
-        Accept: "application/vnd.github+json",
-        "User-Agent": "zips.dev-sync",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-    async function gh<T>(url: string): Promise<T> {
-        const res = await fetch(url, { headers: ghHeaders });
-        if (!res.ok)
-            throw new Error(`${res.status} ${res.statusText} for ${url}`);
-        return res.json() as Promise<T>;
-    }
-    /* The files API leaves `patch` out for a large diff; the full diff has it. */
+    const ghClient = createGitHubClient({ token });
+    const gh = <T,>(url: string): Promise<T> => ghClient.json<T>(url);
     async function fillPatches(repo: string, number: number, files: GithubFile[] | null): Promise<void> {
         const missing = files?.filter((f) => !f.patch && f.additions + f.deletions > 0) ?? [];
         if (missing.length === 0)
             return;
         try {
-            const res = await fetch(`https://api.github.com/repos/${repo}/pulls/${number}`, {
-                headers: { ...ghHeaders, Accept: "application/vnd.github.diff" },
-            });
-            if (!res.ok)
-                throw new Error(`${res.status} ${res.statusText}`);
-            const patches = splitDiff(await res.text());
+            const diffText = await ghClient.text(`https://api.github.com/repos/${repo}/pulls/${number}`, "application/vnd.github.diff");
+            const patches = splitDiff(diffText);
             for (const f of missing)
                 f.patch = patches.get(f.filename) ?? null;
         }
@@ -473,6 +508,9 @@ async function main(): Promise<void> {
             if (f.sha && f.status !== "removed")
                 blobs.set(`${repo}#${number}:${f.filename}`, f.sha);
     };
+    const prevPrsSnapshot = readJsonSafe<{ commit?: string; syncedAt?: string; error?: string | null; prs?: PrEntry[] }>(path.join(CONTENT, "prs.json"));
+    const prevPrByNum = new Map<number, PrEntry>((Array.isArray(prevPrsSnapshot?.prs) ? prevPrsSnapshot.prs : []).map((p): [number, PrEntry] => [p.number, p]));
+    const canReusePrFiles = !forceFull && prevPrsSnapshot?.commit === commit && !prevPrsSnapshot?.error;
     async function fetchPrs(repo: string): Promise<PrEntry[]> {
         let page = 1;
         const all: GithubPull[] = [];
@@ -484,24 +522,51 @@ async function main(): Promise<void> {
         }
         const canFetchFiles = Boolean(token);
         let filesFetched = 0;
-        const out: PrEntry[] = [];
-        for (const pr of all) {
+        let filesReused = 0;
+        const out = await mapPool(all, canFetchFiles ? GITHUB_CONCURRENCY : 1, async (pr): Promise<PrEntry> => {
+            const prKey = `${repo}#${pr.number}`;
+            const prev = canReusePrFiles ? prevPrByNum.get(pr.number) : undefined;
+            const cachedFiles = canReusePrFiles ? prevPrFilesCache[prKey] : undefined;
+            const headSha = pr.head?.sha ?? null;
+            const reusable = Boolean(
+                prev
+                && !prev.filesTruncated
+                && headSha
+                && prev.headSha === headSha
+                && cachedFiles
+                && cachedFiles.headSha === headSha
+                && cachedFiles.baseCommit === commit
+            );
             let files: GithubFile[] | null = null;
-            const needsFiles = !canFetchFiles ? filesFetched < 12 : true;
-            if (needsFiles) {
-                try {
-                    files = await gh<GithubFile[]>(`https://api.github.com/repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+            if (reusable && prev && cachedFiles) {
+                files = prev.files.map((f) => ({ ...f, sha: cachedFiles.blobs[f.filename] }));
+                prFilesCache[prKey] = cachedFiles;
+                filesReused++;
+            }
+            else {
+                const needsFiles = canFetchFiles || filesFetched < 12;
+                if (needsFiles) {
                     filesFetched++;
+                    try {
+                        files = await gh<GithubFile[]>(`https://api.github.com/repos/${repo}/pulls/${pr.number}/files?per_page=100`);
+                    }
+                    catch {
+                        files = null;
+                    }
                 }
-                catch {
-                    files = null;
+                await fillPatches(repo, pr.number, files);
+                if (files && headSha) {
+                    const fileBlobs: Record<string, string> = {};
+                    for (const f of files)
+                        if (f.sha && f.status !== "removed")
+                            fileBlobs[f.filename] = f.sha;
+                    prFilesCache[prKey] = { headSha, baseCommit: commit, blobs: fileBlobs };
                 }
             }
-            await fillPatches(repo, pr.number, files);
             const refs = mapPrToZips(pr, files);
             noteBlobs(repo, pr.number, files);
             const small = !files || (files.length <= 20 && files.every((f) => (f.patch ?? "").length < 400000));
-            out.push({
+            return {
                 repo,
                 source: null,
                 number: pr.number,
@@ -513,7 +578,7 @@ async function main(): Promise<void> {
                 diffUrl: pr.diff_url,
                 headRef: pr.head?.ref ?? "",
                 headRepo: pr.head?.repo?.full_name ?? null,
-                headSha: pr.head?.sha ?? null,
+                headSha,
                 additions: pr.additions ?? 0,
                 deletions: pr.deletions ?? 0,
                 changedFiles: pr.changed_files ?? 0,
@@ -526,38 +591,59 @@ async function main(): Promise<void> {
                 filesTruncated: !small,
                 previews: [],
                 preview: null,
-            });
-        }
+            };
+        });
         out.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+        console.log(`sync: fetched ${out.length} open PRs (${filesReused} reused, ${filesFetched} fetched, ${ghClient.stats.requests} API calls, ${ghClient.stats.retries} retries)`);
         return out;
     }
-    /* Fetch one watched external PR (per-PR curation, no listing). Not mapped
-     * to ZIPs — it documents another repository's documents and is rendered
-     * in its own /external/<id>/<number>/ namespace. */
-    async function fetchWatchedPr(repo: string, number: number, source: WatchedPull): Promise<PrEntry | null> {
+    async function fetchWatchedPr(repo: string, number: number, source: WatchedPull, prev: PrEntry | undefined): Promise<PrEntry | null> {
         const pr = await gh<GithubPull>(`https://api.github.com/repos/${repo}/pulls/${number}`);
         if (!isOpenPull(pr)) {
             console.warn(`sync: ${repo}#${number} is ${pr.state ?? "closed"}: /external/ does not show it; remove its entry from data/sources.yaml`);
             return null;
         }
+        const prKey = `${repo}#${number}`;
+        const headSha = pr.head?.sha ?? null;
+        const cachedFiles = !forceFull ? prevPrFilesCache[prKey] : undefined;
+        const reusable = Boolean(
+            prev
+            && !prev.filesTruncated
+            && headSha
+            && prev.headSha === headSha
+            && cachedFiles
+            && cachedFiles.headSha === headSha
+            && !source.files
+        );
         let files: GithubFile[] | null = null;
-        try {
-            files = await gh<GithubFile[]>(`https://api.github.com/repos/${repo}/pulls/${number}/files?per_page=100`);
+        if (reusable && prev && cachedFiles) {
+            files = prev.files.map((f) => ({ ...f, sha: cachedFiles.blobs[f.filename] }));
+            prFilesCache[prKey] = cachedFiles;
         }
-        catch {
-            files = null;
+        else {
+            try {
+                files = await gh<GithubFile[]>(`https://api.github.com/repos/${repo}/pulls/${number}/files?per_page=100`);
+            }
+            catch {
+                files = null;
+            }
+            const all = files;
+            files = files && entryFiles(files, source.files);
+            for (const name of all && source.files ? source.files : [])
+                if (!files?.some((f) => f.filename === name))
+                    console.warn(`sync: ${repo}#${number} does not change ${name}: correct "files" of its entry in data/sources.yaml`);
+            await fillPatches(repo, number, files);
+            if (files && headSha && !source.files) {
+                const fileBlobs: Record<string, string> = {};
+                for (const f of files)
+                    if (f.sha && f.status !== "removed")
+                        fileBlobs[f.filename] = f.sha;
+                prFilesCache[prKey] = { headSha, baseCommit: commit, blobs: fileBlobs };
+            }
         }
-        /* An entry with `files` shows those files only, and its counts are
-         * the counts of those files. */
-        const all = files;
-        files = files && entryFiles(files, source.files);
-        for (const name of all && source.files ? source.files : [])
-            if (!files?.some((f) => f.filename === name))
-                console.warn(`sync: ${repo}#${number} does not change ${name}: correct "files" of its entry in data/sources.yaml`);
         const counts = files && source.files
             ? { additions: files.reduce((n, f) => n + f.additions, 0), deletions: files.reduce((n, f) => n + f.deletions, 0), changedFiles: files.length }
             : { additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changedFiles: pr.changed_files ?? 0 };
-        await fillPatches(repo, number, files);
         noteBlobs(repo, number, files);
         const small = !files || (files.length <= 20 && files.every((f) => (f.patch ?? "").length < 400000));
         return {
@@ -572,7 +658,7 @@ async function main(): Promise<void> {
             diffUrl: pr.diff_url,
             headRef: pr.head?.ref ?? "",
             headRepo: pr.head?.repo?.full_name ?? null,
-            headSha: pr.head?.sha ?? null,
+            headSha,
             ...counts,
             bodyExcerpt: stripTags(String(pr.body ?? "")).slice(0, 300),
             zipRefs: [],
@@ -589,7 +675,6 @@ async function main(): Promise<void> {
     let prError: string | null = null;
     try {
         prs = await fetchPrs(REPO);
-        console.log(`sync: fetched ${prs.length} open PRs`);
         const mappedCount = prs.filter((p) => p.mapped).length;
         console.log(`sync: mapped ${mappedCount}/${prs.length} PRs to ZIPs`);
     }
@@ -629,14 +714,16 @@ async function main(): Promise<void> {
             let pr: PrEntry | null = null;
             let error: string | null = null;
             try {
-                pr = await fetchWatchedPr(entry.repo, entry.number, entry);
+                pr = await fetchWatchedPr(entry.repo, entry.number, entry, prevByKey.get(key));
                 if (pr)
                     console.log(`sync: fetched ${key}`);
                 else {
                     const prefix = `pr-${entry.id}-${entry.number}-`;
                     for (const f of fs.readdirSync(RENDERED)) {
-                        if (f.startsWith(prefix) && f.endsWith(".html"))
+                        if (f.startsWith(prefix) && f.endsWith(".html")) {
                             fs.rmSync(path.join(RENDERED, f), { force: true });
+                            contentChanged = true;
+                        }
                     }
                 }
             }
@@ -664,10 +751,6 @@ async function main(): Promise<void> {
         }
         externalSources.push(...groups.values());
     }
-    const externalDoc = { syncedAt, sources: externalSources, prs: externalPrs };
-    /* The documents that zcash/zips has, merged or in an open pull request,
-     * with the data that says which document each one is. A watched pull
-     * request does not show a document that is here (scripts/watched.mts). */
     const upstreamDocs: UpstreamDoc[] = zips.map((z) => ({ where: REPO, slug: z.slug, sha: shaFor(z.filename), bodySha: bodyShas.get(z.filename), title: z.title }));
     const noteUpstream = (pr: PrEntry, files: Array<{ filename: string; status: string }>): void => {
         for (const f of files) {
@@ -790,9 +873,17 @@ async function main(): Promise<void> {
             if (rawRes.ok)
                 raw = await rawRes.text();
         }
+        if (raw === null && state.headSha) {
+            try {
+                raw = await ghClient.text(`https://api.github.com/repos/${pr.repo}/contents/${encodeURI(docFile.filename)}?ref=${state.headSha}`, "application/vnd.github.raw+json");
+            }
+            catch {
+                raw = null;
+            }
+        }
         if (raw === null) {
-            if (pr.source)
-                throw new Error("head content unavailable via raw.githubusercontent.com");
+            if (pr.source || !hasVendor)
+                throw new Error("head content unavailable");
             const sha = await state.getPullHead();
             const show = spawnSync("git", ["-C", VENDOR, "show", `${sha}:${docFile.filename}`], {
                 encoding: "utf8",
@@ -820,7 +911,8 @@ async function main(): Promise<void> {
             headings,
             format,
         };
-        fs.writeFileSync(htmlPath, html);
+        if (writeIfChanged(htmlPath, html))
+            contentChanged = true;
         previewCache[cacheKey] = { title: entry.title, status: entry.status, bodySha: bSha };
         previewTitles.set(metaKey, entry.title);
         if (bSha)
@@ -884,7 +976,11 @@ async function main(): Promise<void> {
                 return true;
             }
             console.warn(`sync: ${pr.repo}#${pr.number} ${file.filename} is in ${match.by} (${match.reason}): /external/ does not show it`);
-            fs.rmSync(path.join(RENDERED, `pr-${fileKey}-${docSlug(file.filename)}.html`), { force: true });
+            const removedPath = path.join(RENDERED, `pr-${fileKey}-${docSlug(file.filename)}.html`);
+            if (fs.existsSync(removedPath)) {
+                fs.rmSync(removedPath, { force: true });
+                contentChanged = true;
+            }
             delete previewCache[`${pr.repo}:${pr.headSha ?? "nocommit"}:${file.filename}`];
             return false;
         });
@@ -918,44 +1014,68 @@ async function main(): Promise<void> {
                 removedLegacy++;
             }
         }
-        if (removedLegacy)
+        if (removedLegacy) {
+            contentChanged = true;
             console.log(`sync: removed ${removedLegacy} legacy pr-<number>.html previews`);
+        }
     }
     const publicZip = (z: ZipDoc): Omit<ZipDoc, "headings"> => {
         const { headings, ...rest } = z;
         return rest;
     };
-    const meta = { repo: REPO, commit, commitShort, commitUrl: `${COMMIT_BASE}/commit/${commit}`, syncedAt };
-    fs.writeFileSync(path.join(CONTENT, "zips.json"), JSON.stringify({ ...meta, zips }, null, 1));
-    fs.writeFileSync(path.join(CONTENT, "meta.json"), JSON.stringify(meta, null, 2));
-    fs.writeFileSync(path.join(CONTENT, "prs.json"), JSON.stringify({ ...meta, error: prError, prs }));
-    fs.writeFileSync(path.join(CONTENT, "external.json"), JSON.stringify(externalDoc));
-    fs.writeFileSync(renderCachePath, JSON.stringify({ version: RENDER_CACHE_VERSION, docs: docsCache, previews: previewCache }));
-    fs.writeFileSync(path.join(PUBLIC_API, "zips.json"), JSON.stringify({ ...meta, zips: zips.map(publicZip) }));
-    for (const z of zips) {
-        const zipNumber = z.number;
-        if (zipNumber === null)
-            continue;
-        fs.writeFileSync(path.join(PUBLIC_API, "zips", `${zipNumber}.json`), JSON.stringify({
-            ...publicZip(z),
-            crossReferences: crossrefFor(z.slug),
-            implementations: implsYaml.implementations
-                ?.filter((impl) => impl.zips?.includes(zipNumber))
-                .map((impl) => impl.name),
-            upgrades: (upgradesYaml.upgrades ?? [])
-                .filter((u) => (u.zips ?? []).includes(zipNumber))
-                .map((u) => u.id),
-        }));
+    const sortedPrFiles = Object.fromEntries(Object.keys(prFilesCache).sort().map((k) => [k, prFilesCache[k]]));
+    const nextRenderCache = JSON.stringify({ version: RENDER_CACHE_VERSION, docs: docsCache, previews: previewCache, prFiles: sortedPrFiles });
+    if (writeIfChanged(renderCachePath, nextRenderCache))
+        contentChanged = true;
+    const buildSnapshots = (ts: string): Array<[string, string]> => {
+        const meta = { repo: REPO, commit, commitShort, commitUrl: `${COMMIT_BASE}/commit/${commit}`, syncedAt: ts };
+        const externalDoc = { syncedAt: ts, sources: externalSources, prs: externalPrs };
+        const out: Array<[string, string]> = [
+            [path.join(CONTENT, "zips.json"), JSON.stringify({ ...meta, zips }, null, 1)],
+            [path.join(CONTENT, "meta.json"), JSON.stringify(meta, null, 2)],
+            [path.join(CONTENT, "prs.json"), JSON.stringify({ ...meta, error: prError, prs })],
+            [path.join(CONTENT, "external.json"), JSON.stringify(externalDoc)],
+            [path.join(PUBLIC_API, "zips.json"), JSON.stringify({ ...meta, zips: zips.map(publicZip) })],
+            [path.join(PUBLIC_API, "prs.json"), JSON.stringify({ ...meta, error: prError, prs })],
+            [path.join(PUBLIC_API, "external.json"), JSON.stringify(externalDoc)],
+            [path.join(PUBLIC_API, "meta.json"), JSON.stringify(meta)],
+            [path.join(PUBLIC_API, "upgrades.json"), JSON.stringify({
+                ...meta,
+                networks: upgradesYaml.networks ?? [],
+                upgrades: (upgradesYaml.upgrades ?? []).map((u) => ({ ...u, mainnet: u.activations?.mainnet?.date, testnet: u.activations?.testnet?.date })),
+            })],
+        ];
+        for (const z of zips) {
+            const zipNumber = z.number;
+            if (zipNumber === null)
+                continue;
+            out.push([path.join(PUBLIC_API, "zips", `${zipNumber}.json`), JSON.stringify({
+                ...publicZip(z),
+                crossReferences: crossrefFor(z.slug),
+                implementations: implsYaml.implementations
+                    ?.filter((impl) => impl.zips?.includes(zipNumber))
+                    .map((impl) => impl.name),
+                upgrades: (upgradesYaml.upgrades ?? [])
+                    .filter((u) => (u.zips ?? []).includes(zipNumber))
+                    .map((u) => u.id),
+            })]);
+        }
+        return out;
+    };
+    const prevSyncedAt = prevMeta?.syncedAt ?? null;
+    const probe = buildSnapshots(prevSyncedAt ?? nowIso);
+    const snapshotsDiffer = probe.some(([filePath, text]) => !fs.existsSync(filePath) || fs.readFileSync(filePath, "utf8") !== text);
+    if (!contentChanged && !snapshotsDiffer && prevSyncedAt !== null) {
+        console.log("sync: snapshots unchanged");
+        return;
     }
-    fs.writeFileSync(path.join(PUBLIC_API, "prs.json"), JSON.stringify({ ...meta, error: prError, prs }));
-    fs.writeFileSync(path.join(PUBLIC_API, "external.json"), JSON.stringify(externalDoc));
-    fs.writeFileSync(path.join(PUBLIC_API, "meta.json"), JSON.stringify(meta));
-    fs.writeFileSync(path.join(PUBLIC_API, "upgrades.json"), JSON.stringify({
-        ...meta,
-        networks: upgradesYaml.networks ?? [],
-        upgrades: (upgradesYaml.upgrades ?? []).map((u) => ({ ...u, mainnet: u.activations?.mainnet?.date, testnet: u.activations?.testnet?.date })),
-    }));
-    console.log("sync: wrote content/ + public/api/ snapshots");
+    const finalSnapshots = prevSyncedAt && snapshotsDiffer ? buildSnapshots(nowIso) : probe;
+    let written = 0;
+    for (const [filePath, text] of finalSnapshots) {
+        if (writeIfChanged(filePath, text))
+            written++;
+    }
+    console.log(`sync: wrote ${written} snapshot file(s) under content/ + public/api/`);
 }
 main().catch((e) => {
     console.error(e);

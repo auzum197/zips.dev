@@ -1,20 +1,15 @@
 name: sync
 
-# Refresh the vendored zcash/zips clone, render, fetch PRs and publish
-# snapshots; then deploy the site and translate what changed. The deploy and
-# the translation each need only the snapshots: a deploy that fails does not
-# stop the translation. deploy.yml builds the site and deploys it to GitHub
-# Pages; rerun.yml runs the failed jobs of a failed run again.
-#
-# Runs on every push to main (merged PRs deploy immediately), on the daily
-# schedule, and on demand. The snapshot commit this job pushes uses
-# GITHUB_TOKEN, and GitHub never starts a workflow from such a push, so it
-# cannot retrigger itself.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "packages/**"
+      - "**.md"
+      - ".github/workflows/audit.yml"
+      - ".github/workflows/watcher.yml"
   schedule:
-    - cron: "23 5 * * *" # daily, off the hour
+    - cron: "23 5 * * *"
   workflow_dispatch:
   repository_dispatch:
     types: [zips-push]
@@ -25,21 +20,84 @@ permissions:
   id-token: write
   actions: write
 
-# one deploy at a time
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  sync:
+  plan:
     runs-on: ubuntu-latest
     outputs:
+      run_sync: ${{ steps.decide.outputs.run_sync }}
+      run_deploy: ${{ steps.decide.outputs.run_deploy }}
+      clone_upstream: ${{ steps.decide.outputs.clone_upstream }}
+      force_full: ${{ steps.decide.outputs.force_full }}
+      check_rst: ${{ steps.decide.outputs.check_rst }}
+    steps:
+      - name: Classify trigger
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          CHANGES_JSON: ${{ toJson(github.event.client_payload.changes) }}
+        run: |
+          run_sync=true
+          run_deploy=false
+          clone_upstream=true
+          force_full=false
+          check_rst=false
+
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            if printf '%s' "$CHANGES_JSON" | jq -e 'type == "array" and length > 0 and all(startswith("main") | not)' >/dev/null 2>&1; then
+              clone_upstream=false
+            fi
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            force_full=true
+            check_rst=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            run_deploy=true
+            force_full=true
+            check_rst=true
+          elif [ "$EVENT_NAME" = "push" ]; then
+            run_deploy=true
+            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+              if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/${BEFORE_SHA}...${AFTER_SHA}" --jq '.files[].filename' 2>/dev/null) && [ -n "$files" ]; then
+                sync_re='^(data/|scripts/(sync|github|render-docutils|render-shiki|patches|watched)\.mts$|scripts/(rst2fragment\.py|requirements\.txt)$|src/lib/(render|links)\.ts$|package\.json$|pnpm-lock\.yaml$|\.github/workflows/sync\.yml$)'
+                rst_re='^(scripts/(build-rst|render-docutils|rst-check)\.mts$|scripts/(rst2fragment\.py|requirements\.txt)$|scripts/rst/|src/lib/render\.ts$)'
+                if printf '%s\n' "$files" | grep -Eq "$sync_re"; then
+                  run_sync=true
+                  clone_upstream=true
+                else
+                  run_sync=false
+                  clone_upstream=false
+                fi
+                if printf '%s\n' "$files" | grep -Eq "$rst_re"; then
+                  check_rst=true
+                fi
+              fi
+            fi
+          fi
+
+          {
+            echo "run_sync=$run_sync"
+            echo "run_deploy=$run_deploy"
+            echo "clone_upstream=$clone_upstream"
+            echo "force_full=$force_full"
+            echo "check_rst=$check_rst"
+          } >> "$GITHUB_OUTPUT"
+          echo "plan: event=$EVENT_NAME sync=$run_sync deploy=$run_deploy clone=$clone_upstream full=$force_full check_rst=$check_rst"
+
+  sync:
+    needs: plan
+    if: needs.plan.outputs.run_sync == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.publish.outputs.deploy }}
+      pending: ${{ steps.stale.outputs.pending }}
       stale: ${{ steps.stale.outputs.count }}
     steps:
-      # Always work from the tip of main, not the commit that triggered the
-      # run. Runs are serialised by the concurrency group, so a queued push run
-      # or a rerun would otherwise start behind the snapshot commit the
-      # previous run pushed, and its own snapshot commit would conflict.
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -47,12 +105,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
 
-      # The pinned docutils: the preview page converts drafts with the same
-      # version in the browser (scripts/build-rst.mts).
       - run: pip install -r scripts/requirements.txt
 
-      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
         with:
@@ -64,8 +122,8 @@ jobs:
       - name: Dependency audit
         run: pnpm audit --prod --audit-level=high
 
-      # shallow-clone upstream instead of committing the vendor dir
       - name: Vendor zcash/zips
+        if: needs.plan.outputs.clone_upstream == 'true'
         run: |
           mkdir -p vendor
           git clone --depth 1 https://github.com/zcash/zips vendor/zips
@@ -74,23 +132,60 @@ jobs:
         run: pnpm sync
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_FORCE_FULL: ${{ needs.plan.outputs.force_full }}
 
-      # The converter of the preview page must give the pages of the sync.
-      # A difference does not stop the sync; the step shows it.
+      - name: Detect RST changes
+        id: rst_needed
+        if: needs.plan.outputs.clone_upstream == 'true'
+        run: |
+          needed=false
+          if [ "${{ needs.plan.outputs.check_rst }}" = "true" ]; then
+            needed=true
+          else
+            for f in $(git status --porcelain content/rendered | awk '{print $NF}'); do
+              slug=$(basename "$f" .html)
+              if [ -f "vendor/zips/zips/${slug}.rst" ]; then
+                needed=true
+                break
+              fi
+            done
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+      - name: Cache reStructuredText converter
+        id: rst-out
+        if: steps.rst_needed.outputs.needed == 'true'
+        uses: actions/cache@v4
+        with:
+          path: public/rst
+          key: rst-out-${{ runner.os }}-${{ hashFiles('scripts/build-rst.mts', 'scripts/requirements.txt', 'scripts/rst2fragment.py', 'scripts/rst/**', 'pnpm-lock.yaml') }}
+
+      - name: Build reStructuredText converter
+        if: steps.rst_needed.outputs.needed == 'true' && steps.rst-out.outputs.cache-hit != 'true'
+        run: pnpm build:rst
+
       - name: Check the browser converter
+        if: steps.rst_needed.outputs.needed == 'true'
         continue-on-error: true
-        run: pnpm build:rst && pnpm test:rst
+        run: pnpm test:rst
 
       - name: Publish snapshots
+        id: publish
         run: |
           git config user.name "zips-sync-bot"
           git config user.email "actions@users.noreply.github.com"
           git add content public/api public/upstream
           if git diff --cached --quiet; then
-            echo "No snapshot changes — nothing to publish."
+            echo "No snapshot changes."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
           else
-            git commit -q -m "sync: refresh snapshots @ $(cd vendor/zips && git rev-parse --short HEAD)"
-            # main may have moved while this job ran (that is what triggered us)
+            if ! git diff --cached --quiet -- content/rendered content/zips.json content/prs.json content/external.json content/meta.json public/api public/upstream; then
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+            fi
+            short=$(jq -r '.commitShort[0:7]' content/meta.json)
+            git commit -q -m "sync: refresh snapshots @ ${short}"
             git pull --rebase --autostash origin main
             git push
           fi
@@ -102,14 +197,16 @@ jobs:
           pnpm -s translate --check > "$RUNNER_TEMP/stale.md"
           cat "$RUNNER_TEMP/stale.md" >> "$GITHUB_STEP_SUMMARY"
           echo "count=$(grep -c '^- ' "$RUNNER_TEMP/stale.md" || true)" >> "$GITHUB_OUTPUT"
+          echo "pending=$(grep -cE '^- .+: (not translated|English text changed)$' "$RUNNER_TEMP/stale.md" || true)" >> "$GITHUB_OUTPUT"
 
   deploy:
-    needs: sync
+    needs: [plan, sync]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.sync.result == 'success' || needs.sync.result == 'skipped') && (needs.plan.outputs.run_deploy == 'true' || needs.sync.outputs.deploy == 'true') }}
     uses: ./.github/workflows/deploy.yml
 
   translate:
-    needs: sync
-    if: needs.sync.outputs.stale != '0' || github.event_name == 'workflow_dispatch'
+    needs: [plan, sync]
+    if: ${{ !cancelled() && needs.sync.result == 'success' && (needs.sync.outputs.pending != '0' || (github.event_name == 'schedule' && needs.sync.outputs.stale != '0') || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     outputs:
       deploy: ${{ steps.publish.outputs.deploy }}
@@ -158,5 +255,5 @@ jobs:
 
   deploy-translations:
     needs: [translate, deploy]
-    if: ${{ !cancelled() && needs.translate.outputs.deploy == 'true' }}
+    if: ${{ !cancelled() && needs.translate.result == 'success' && needs.translate.outputs.deploy == 'true' }}
     uses: ./.github/workflows/deploy.yml
