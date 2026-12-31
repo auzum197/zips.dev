@@ -1,4 +1,4 @@
-export const GITHUB_CONCURRENCY = 6;
+export const GITHUB_CONCURRENCY = 16;
 export const GITHUB_MAX_RETRIES = 3;
 export const GITHUB_MAX_WAIT_MS = 60_000;
 export const GITHUB_TIMEOUT_MS = 30_000;
