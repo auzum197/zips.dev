@@ -56,6 +56,7 @@ export interface PrPreview {
     slug: string;
     title: string;
     status: string;
+    category?: string;
     headings: ZipHeading[];
     format: "md" | "rst";
 }

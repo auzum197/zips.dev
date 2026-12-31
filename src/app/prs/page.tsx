@@ -17,9 +17,7 @@ export default function PrsPage() {
     const t = useTranslations("Prs");
     const tc = useTranslations("Common");
     const error = getPrError();
-    const prs = getPrs();
-    const mapped = prs.filter((p) => p.mapped).sort(byUpdatedDesc);
-    const unmapped = prs.filter((p) => !p.mapped).sort(byUpdatedDesc);
+    const prs = getPrs().filter((p) => p.mapped).sort(byUpdatedDesc);
     const existingZipNumbers = new Set(prs
         .flatMap((p) => p.zipRefs)
         .filter((n) => getZipByNumber(n) !== undefined));
@@ -30,14 +28,8 @@ export default function PrsPage() {
           {tc("dataUnavailable")}
         </p>)}
 
-      <section className="mt-10">
-        <h2 className="mb-4 text-lg font-semibold tracking-tight">{t("mappedTitle")}</h2>
-        <PrList prs={mapped} existingZipNumbers={existingZipNumbers}/>
-      </section>
-
-      {unmapped.length > 0 && (<section className="mt-10">
-          <h2 className="mb-3 text-lg font-semibold tracking-tight">{t("unmappedTitle")}</h2>
-          <PrList prs={unmapped} existingZipNumbers={existingZipNumbers}/>
-        </section>)}
+      <div className="mt-8">
+        <PrList prs={prs} existingZipNumbers={existingZipNumbers} showZips/>
+      </div>
     </>);
 }

@@ -15,7 +15,7 @@ export const Default: Story = {
             makePr(),
             makePr({
                 number: 801,
-                title: "ZIP 2000: an unknown ZIP number (renders faint)",
+                title: "ZIP 2000: an unassigned ZIP number",
                 zipRefs: [2000],
                 draftRefs: [],
                 claimed: true,
@@ -23,7 +23,7 @@ export const Default: Story = {
             }),
             makePr({
                 number: 802,
-                title: "draft-crosschain: new draft",
+                title: "Draft: crosschain",
                 zipRefs: [],
                 draftRefs: ["draft-crosschain"],
                 preview: {
@@ -38,6 +38,7 @@ export const Default: Story = {
             }),
         ],
         existingZipNumbers: [321],
+        showZips: true,
     },
 };
 

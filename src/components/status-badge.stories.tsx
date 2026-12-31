@@ -49,7 +49,7 @@ export const RevisionStatusesInContext: Story = {
     parameters: { layout: "padded" },
     render: () => (<div className="flex flex-wrap items-start gap-8 text-[0.8125rem] text-muted-foreground">
       <section>
-        <p className={caption}>Meta panel · 18rem</p>
+        <p className={caption}>Meta panel (18rem)</p>
         <div className={`w-72 space-y-3 ${frame}`}>
           {LONG_STATUSES.map((s) => (<div key={s}>
               <StatusBadge status={s}/>
@@ -58,11 +58,11 @@ export const RevisionStatusesInContext: Story = {
       </section>
 
       <section>
-        <p className={caption}>ZIP header · phone (22.5rem)</p>
+        <p className={caption}>ZIP header at 22.5rem</p>
         <div className={`w-[22.5rem] space-y-4 ${frame}`}>
           {LONG_STATUSES.slice(0, 2).map((s) => (<div key={s} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <StatusBadge status={s}/>
-              <span>by Daira-Emma Hopwood · updated 2025-06-01</span>
+              <span>by Daira-Emma Hopwood, updated Jun 1, 2025</span>
             </div>))}
         </div>
       </section>

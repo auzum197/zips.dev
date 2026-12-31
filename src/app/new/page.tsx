@@ -18,14 +18,14 @@ export default function NewPage() {
       <PageHeader title={t("title")}/>
 
       <section className="mt-10">
-        <h2 className="mb-4 text-lg font-semibold tracking-tight">{t("zipsTitle")}</h2>
+        <h2 className="mb-3 text-lg font-semibold tracking-tight">{t("zipsTitle")}</h2>
         {zips.length > 0 ? (<ProposalList items={zips}/>) : (<p className="text-sm text-muted-foreground">
             {t("zipsEmpty")}
           </p>)}
       </section>
 
       <section className="mt-10">
-        <h2 className="mb-4 text-lg font-semibold tracking-tight">{t("draftsTitle")}</h2>
+        <h2 className="mb-3 text-lg font-semibold tracking-tight">{t("draftsTitle")}</h2>
         {drafts.length > 0 ? (<ProposalList items={drafts}/>) : (<p className="text-sm text-muted-foreground">
             {t("draftsEmpty")}
           </p>)}

@@ -5,11 +5,12 @@ import { DEFAULT_LOCALE } from "@/i18n/config";
 import TranslationNotice from "@/components/translation-notice";
 import Link from "@/i18n/link";
 import { notFound } from "next/navigation";
-import { getExternalPr, getExternalPrsForSource, getExternalSource, getExternalSources, getPrPreviewHtml, getPrPreviewTranslation, localPreviewTitle, prPreviews, } from "@/lib/data";
+import { dateSlice, shortDate } from "@/lib/date";
+import { getExternalPr, getExternalPrsForSource, getExternalSource, getExternalSources, getPrPreviewHtml, getPrPreviewTranslation, localPreviewTitle, prPreviews } from "@/lib/data";
+import GithubAuthor from "@/components/github-author";
 import StatusBadge from "@/components/status-badge";
 import TocSidebar from "@/components/toc-sidebar";
 import ZipToc from "@/components/zip-toc";
-import { Badge } from "@/components/ui/badge";
 export const dynamicParams = false;
 export function generateStaticParams() {
     const out: {
@@ -20,8 +21,6 @@ export function generateStaticParams() {
     for (const s of getExternalSources()) {
         for (const pr of getExternalPrsForSource(s.id)) {
             for (const pv of prPreviews(pr)) {
-                // Skip pairs whose rendered HTML is missing so a stale snapshot
-                // cannot fail the static export.
                 if (getPrPreviewHtml(pr, pv.slug) === null)
                     continue;
                 out.push({ source: s.id, number: String(pr.number), slug: pv.slug });
@@ -65,53 +64,43 @@ export default async function ExternalPrDocPage({ params, }: {
     const html = getPrPreviewHtml(pr, pv.slug);
     if (!html)
         notFound();
-    const foreign = (await getLocale()) !== DEFAULT_LOCALE;
+    const locale = await getLocale();
+    const foreign = locale !== DEFAULT_LOCALE;
     const translation = foreign ? getPrPreviewTranslation(pr, pv) : null;
     const headings = translation?.headings ?? pv.headings;
     const t = await getTranslations("Pr");
     const tc = await getTranslations("Common");
-    const te = await getTranslations("External");
     const hasToc = headings.length > 0;
+    const iso = dateSlice(pr.updatedAt);
+    const updatedLabel = shortDate(pr.updatedAt, locale);
     return (<div className="relative mx-auto max-w-[88rem] pt-6">
       {hasToc && <TocSidebar headings={headings}/>}
 
       <div className="mx-auto max-w-[84ch] [--prose-measure:84ch]">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-lg border border-border-subtle bg-muted px-3 py-2 text-[0.8125rem] text-muted-foreground">
+          <span>
+            {t.rich("previewFromExternal", {
+            label: s.label,
+            number: pr.number,
+            name: pr.author ?? tc("unknown"),
+            pr: (chunks) => <Link href={`/external/${s.id}/${pr.number}/`} className="font-mono text-accent hover:underline underline-offset-2">{chunks}</Link>,
+            author: () => <GithubAuthor author={pr.author} fallback={tc("unknown")} className="text-foreground"/>,
+        })}
+          </span>
+          <a href={pr.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 transition-colors hover:text-accent">
+            {tc("github")}
+          </a>
+        </div>
+
         <header className="mb-8 border-b border-border-subtle pb-4">
-          <p className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-muted-foreground">
-            <Badge variant="secondary">
-              <Link href={`/external/${s.id}/`} className="hover:text-foreground">
-                {s.label}
-              </Link>
-            </Badge>
-            <Badge variant="accent">PR #{pr.number}</Badge>
-            <span>
-              {te("changesIn")}{" "}
-              <Link href={`/external/${s.id}/${pr.number}/`} className="underline underline-offset-2">
-                {s.repo}#{pr.number}
-              </Link>
-            </span>
-          </p>
           <h1 className="font-display mb-3 text-[clamp(1.75rem,3vw,2.35rem)] leading-[1.2] font-semibold tracking-[-0.02em] [text-wrap:pretty]">
             {translation?.title ?? pv.title}
           </h1>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.8125rem] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
             <StatusBadge status={pv.status}/>
-            <span>
-              {t("bylineShort", { author: pr.author ?? tc("unknown"), updated: pr.updatedAt.slice(0, 10) })}
-            </span>
-            <span className="text-faint">
-              <code className="font-mono text-xs">{pv.filename}</code> @{" "}
-              <a className="underline underline-offset-2" href={`https://github.com/${pr.repo}/commit/${pr.headSha}`}>
-                <code className="font-mono text-xs">{pr.headSha?.slice(0, 10)}</code>
-              </a>{" "}
-              ·{" "}
-              <a className="underline underline-offset-2" href={`https://github.com/${pr.repo}`}>
-                {pr.repo}
-              </a>
-            </span>
-            <a href={pr.url} className="underline underline-offset-2 hover:text-accent">
-              {tc("viewOnGithub")}
-            </a>
+            {iso && updatedLabel && (<time dateTime={iso} title={iso} className="text-xs text-faint/75 tabular-nums">
+                {t("updated", { date: updatedLabel })}
+              </time>)}
           </div>
           {hasToc && (<div className="min-[70rem]:hidden">
               <ZipToc headings={headings} floating/>

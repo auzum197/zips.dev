@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import { upstreamRefs, type LinkContext } from "../src/lib/links";
 import { loadEnv } from "./env.mjs";
+import { readAuthorsMap, syncAvatars } from "./avatars.mjs";
 import { createGitHubClient, GITHUB_CONCURRENCY, mapPool } from "./github.mjs";
 import { splitDiff } from "./patches.mjs";
 import { DOC_RE, bodyHash, docSlug, entryFiles, isOpenPull, matchUpstream, noDocumentLeft, type UpstreamDoc } from "./watched.mjs";
@@ -22,12 +23,13 @@ const CONTENT = path.join(ROOT, "content");
 const RENDERED = path.join(CONTENT, "rendered");
 const PUBLIC_API = path.join(ROOT, "public", "api");
 const UPSTREAM_ASSETS = path.join(ROOT, "public", "upstream");
+const AVATARS = path.join(ROOT, "public", "avatars");
 const REPO = "zcash/zips";
 /* GITHUB_TOKEN can be in .env.local: without a token the GitHub API gives
  * the files of a few pull requests only. */
 loadEnv(ROOT);
 const COMMIT_BASE = `https://github.com/${REPO}`;
-for (const d of [CONTENT, RENDERED, PUBLIC_API, path.join(PUBLIC_API, "zips"), UPSTREAM_ASSETS]) {
+for (const d of [CONTENT, RENDERED, PUBLIC_API, path.join(PUBLIC_API, "zips"), UPSTREAM_ASSETS, AVATARS]) {
     fs.mkdirSync(d, { recursive: true });
 }
 const git = (args: string[]): string => spawnSync("git", ["-C", VENDOR, ...args], { encoding: "utf8" }).stdout.trim();
@@ -221,6 +223,7 @@ interface PreviewEntry {
     slug: string;
     title: string;
     status: string;
+    category?: string;
     headings: Heading[];
     format: "md" | "rst";
 }
@@ -304,7 +307,7 @@ async function main(): Promise<void> {
     interface RenderCache {
         version: number;
         docs: Record<string, { sha: string; rendered?: boolean; bodySha?: string }>;
-        previews: Record<string, { title: string; status: string; bodySha?: string }>;
+        previews: Record<string, { title: string; status: string; category?: string; bodySha?: string }>;
         prFiles?: Record<string, PrFilesCacheEntry>;
     }
     const prevRenderCache = readJsonSafe<RenderCache>(renderCachePath);
@@ -863,6 +866,7 @@ async function main(): Promise<void> {
                 slug,
                 title: cached.title,
                 status: cached.status,
+                ...(cached.category ? { category: cached.category } : {}),
                 headings: extractHeadings(html),
                 format,
             };
@@ -903,17 +907,19 @@ async function main(): Promise<void> {
             throw new Error("render failed");
         const { meta: hdr, html, headings } = doc;
         const bSha = bodyHash(parseHeader(raw).body) ?? "";
+        const category = hdr?.category ? one(hdr.category).trim() : undefined;
         const entry: PreviewEntry = {
             filename: docFile.filename,
             slug,
             title: one(hdr?.title ?? pr.title).trim(),
             status: normalizeStatus(hdr?.status, "Draft").status,
+            ...(category ? { category } : {}),
             headings,
             format,
         };
         if (writeIfChanged(htmlPath, html))
             contentChanged = true;
-        previewCache[cacheKey] = { title: entry.title, status: entry.status, bodySha: bSha };
+        previewCache[cacheKey] = { title: entry.title, status: entry.status, ...(category ? { category } : {}), bodySha: bSha };
         previewTitles.set(metaKey, entry.title);
         if (bSha)
             previewBodyShas.set(metaKey, bSha);
@@ -1019,6 +1025,17 @@ async function main(): Promise<void> {
             console.log(`sync: removed ${removedLegacy} legacy pr-<number>.html previews`);
         }
     }
+    const authorsMap = readAuthorsMap(ROOT);
+    const prAuthors = [...prs, ...externalPrs].map((p) => p.author).filter((a): a is string => Boolean(a));
+    const avatarStats = await syncAvatars([...prAuthors, ...Object.values(authorsMap)], {
+        dir: AVATARS,
+        manifestPath: path.join(ROOT, "src", "lib", "avatars-manifest.json"),
+        authors: authorsMap,
+        force: forceFull,
+    });
+    if (avatarStats.changed)
+        contentChanged = true;
+    console.log(`sync: avatars ${avatarStats.fetched} fetched, ${avatarStats.reused} reused, ${avatarStats.removed} removed, ${avatarStats.failed} failed`);
     const publicZip = (z: ZipDoc): Omit<ZipDoc, "headings"> => {
         const { headings, ...rest } = z;
         return rest;

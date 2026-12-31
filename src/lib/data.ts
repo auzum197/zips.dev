@@ -118,6 +118,15 @@ export function getPrPreviewHtml(pr: PrMeta, slug: string): string | null {
     const legacy = path.join(CONTENT, "rendered", `pr-${pr.number}.html`);
     return fs.existsSync(legacy) ? fs.readFileSync(legacy, "utf8") : null;
 }
+export function previewCategory(pr: PrMeta, pv: PrPreview): string | null {
+    if (pv.category)
+        return pv.category;
+    const patch = pr.files.find((f) => f.filename === pv.filename)?.patch;
+    if (!patch)
+        return null;
+    const match = /^\+?\s*Category:\s*(.+)$/m.exec(patch);
+    return match ? match[1].trim() : null;
+}
 export function getPrError(): string | null {
     return readJson<{
         error: string | null;
