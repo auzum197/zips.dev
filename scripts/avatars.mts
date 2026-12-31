@@ -1,12 +1,37 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import { mapPool } from "./github.mjs";
 
+const AVATAR_EXTS = [".png", ".jpg", ".webp", ".gif"] as const;
+type AvatarExt = (typeof AVATAR_EXTS)[number];
+
 export function avatarKey(author: string): string | null {
     const trimmed = author.trim();
     return /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+export function detectImageExt(buf: Buffer, contentType?: string | null): AvatarExt | null {
+    if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+        return ".png";
+    if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+        return ".jpg";
+    if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP")
+        return ".webp";
+    if (buf.length >= 6 && (buf.subarray(0, 6).toString("ascii") === "GIF87a" || buf.subarray(0, 6).toString("ascii") === "GIF89a"))
+        return ".gif";
+    const ct = (contentType ?? "").toLowerCase();
+    if (ct.includes("image/png"))
+        return ".png";
+    if (ct.includes("image/jpeg") || ct.includes("image/jpg"))
+        return ".jpg";
+    if (ct.includes("image/webp"))
+        return ".webp";
+    if (ct.includes("image/gif"))
+        return ".gif";
+    return null;
 }
 
 export function readAuthorsMap(root: string): Record<string, string> {
@@ -21,13 +46,18 @@ export function readAuthorLogins(root: string): string[] {
     return Object.values(readAuthorsMap(root)).filter(Boolean);
 }
 
+export interface FetchedAvatar {
+    data: Buffer;
+    ext: AvatarExt;
+}
+
 export interface AvatarSyncOptions {
     dir: string;
     manifestPath?: string;
     authors?: Record<string, string>;
     force?: boolean;
     concurrency?: number;
-    fetchAvatar?: (login: string) => Promise<Buffer | null>;
+    fetchAvatar?: (login: string) => Promise<FetchedAvatar | null>;
 }
 
 export interface AvatarSyncResult {
@@ -38,8 +68,8 @@ export interface AvatarSyncResult {
     changed: boolean;
 }
 
-async function defaultFetchAvatar(login: string): Promise<Buffer | null> {
-    const url = `https://github.com/${encodeURIComponent(login)}.png?size=96`;
+async function defaultFetchAvatar(login: string): Promise<FetchedAvatar | null> {
+    const url = `https://github.com/${encodeURIComponent(login)}.png?size=64`;
     const res = await fetch(url, {
         headers: { "User-Agent": "zipreader-sync" },
         signal: AbortSignal.timeout(15000),
@@ -49,8 +79,29 @@ async function defaultFetchAvatar(login: string): Promise<Buffer | null> {
     const contentType = res.headers.get("content-type") ?? "";
     if (!contentType.startsWith("image/"))
         return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length > 0 ? buf : null;
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length === 0)
+        return null;
+    const ext = detectImageExt(data, contentType);
+    return ext ? { data, ext } : null;
+}
+
+function findExistingFile(dir: string, key: string): string | null {
+    for (const ext of AVATAR_EXTS) {
+        const name = `${key}${ext}`;
+        const full = path.join(dir, name);
+        if (fs.existsSync(full) && fs.statSync(full).size > 0)
+            return name;
+    }
+    return null;
+}
+
+function splitAvatarFilename(file: string): { key: string; ext: AvatarExt } | null {
+    for (const ext of AVATAR_EXTS) {
+        if (file.endsWith(ext))
+            return { key: file.slice(0, -ext.length), ext };
+    }
+    return null;
 }
 
 export async function syncAvatars(logins: Iterable<string>, options: AvatarSyncOptions): Promise<AvatarSyncResult> {
@@ -69,21 +120,32 @@ export async function syncAvatars(logins: Iterable<string>, options: AvatarSyncO
     let changed = false;
     const entries = [...wanted.entries()];
     await mapPool(entries, concurrency, async ([key, login]) => {
-        const target = path.join(dir, `${key}.png`);
-        if (!force && fs.existsSync(target) && fs.statSync(target).size > 0) {
+        const existing = findExistingFile(dir, key);
+        if (!force && existing) {
             reused++;
             return;
         }
         try {
-            const buf = await fetchAvatar(login);
-            if (!buf) {
+            const res = await fetchAvatar(login);
+            if (!res) {
                 failed++;
                 return;
             }
-            const prev = fs.existsSync(target) ? fs.readFileSync(target) : null;
-            if (!prev || !prev.equals(buf)) {
-                fs.writeFileSync(target, buf);
+            const targetName = `${key}${res.ext}`;
+            const targetPath = path.join(dir, targetName);
+            const prev = fs.existsSync(targetPath) ? fs.readFileSync(targetPath) : null;
+            if (!prev || !prev.equals(res.data)) {
+                fs.writeFileSync(targetPath, res.data);
                 changed = true;
+            }
+            for (const ext of AVATAR_EXTS) {
+                if (ext === res.ext)
+                    continue;
+                const stale = path.join(dir, `${key}${ext}`);
+                if (fs.existsSync(stale)) {
+                    fs.unlinkSync(stale);
+                    changed = true;
+                }
             }
             fetched++;
         }
@@ -92,20 +154,26 @@ export async function syncAvatars(logins: Iterable<string>, options: AvatarSyncO
         }
     });
     for (const file of fs.readdirSync(dir)) {
-        if (!file.endsWith(".png"))
+        const parsed = splitAvatarFilename(file);
+        if (!parsed)
             continue;
-        const key = file.slice(0, -4);
-        if (!wanted.has(key)) {
+        if (!wanted.has(parsed.key)) {
             fs.unlinkSync(path.join(dir, file));
             removed++;
             changed = true;
         }
     }
     if (manifestPath) {
-        const avatars = fs.readdirSync(dir)
-            .filter((f) => f.endsWith(".png"))
-            .map((f) => f.slice(0, -4))
-            .sort();
+        const avatarEntries: Array<[string, string]> = [];
+        for (const file of fs.readdirSync(dir).sort()) {
+            const parsed = splitAvatarFilename(file);
+            if (!parsed)
+                continue;
+            const buf = fs.readFileSync(path.join(dir, file));
+            const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 8);
+            avatarEntries.push([parsed.key, `/avatars/${file}?v=${hash}`]);
+        }
+        const avatars = Object.fromEntries(avatarEntries);
         const nextManifest = JSON.stringify({ authors: authors ?? {}, avatars }, null, 2) + "\n";
         const prevManifest = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, "utf8") : null;
         if (prevManifest !== nextManifest) {
