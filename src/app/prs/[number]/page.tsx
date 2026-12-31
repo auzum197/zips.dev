@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
 import { ogMetadata } from "@/lib/og";
+import { Fragment } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import Link from "@/i18n/link";
 import { notFound } from "next/navigation";
 import { diffToHtml } from "@/lib/diff";
-import { dateSlice } from "@/lib/date";
-import { getMeta, getPrByNumber, getPrs, getZipByNumber, getZipBySlug, localPreviewTitle, prPreviews, } from "@/lib/data";
+import { dateSlice, shortDate } from "@/lib/date";
+import { getPrByNumber, getPrs, getZipByNumber, getZipBySlug, localPreviewTitle, prPreviews } from "@/lib/data";
 import { type PrMeta, type PrPreview } from "@/lib/types";
 import { useLabels } from "@/i18n/labels";
+import GithubAuthor from "@/components/github-author";
 import StatusBadge from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 export const dynamicParams = false;
 export function generateStaticParams() {
     return getPrs()
@@ -37,7 +40,6 @@ function docBase(slug: string): {
     const z = zip ? getZipByNumber(Number(zip[1])) : undefined;
     if (z && z.number !== null)
         return { href: `/zip/${z.number}/`, label: `ZIP ${z.number}`, status: z.status };
-    // Some upstream drafts live in zip-NNNN files; fall back to a slug lookup.
     const d = getZipBySlug(slug);
     return d
         ? {
@@ -55,34 +57,29 @@ function PreviewBadge({ pv, base }: {
     const label = useLabels();
     if (base && pv.status === base.status)
         return <StatusBadge status={base.status}/>;
-    return <Badge variant="warn">{t("statusChange", { status: label.status(pv.status) })}</Badge>;
+    return <Badge variant="warn" className="whitespace-nowrap">{t("statusChange", { status: label.status(pv.status) })}</Badge>;
 }
-function PreviewRow({ pr, pv }: {
+function PreviewRow({ pr, pv, showZip, }: {
     pr: PrMeta;
     pv: PrPreview;
+    showZip: boolean;
 }) {
-    const tc = useTranslations("Common");
     const locale = useLocale();
-    const file = pr.files.find((f) => f.filename === pv.filename);
     const base = docBase(pv.slug);
     const isZip = /^zip-/.test(pv.slug);
-    return (<li className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-border-subtle py-2.5">
-      <span className="shrink-0 font-mono text-xs text-accent">
-        {isZip ? `ZIP ${Number(pv.slug.slice(4))}` : pv.slug}
-      </span>
-      <Link href={`/prs/${pr.number}/${pv.slug}/`} className="min-w-0 flex-1 basis-64 leading-snug transition-colors hover:text-accent">
-        {localPreviewTitle(pr, pv, locale)}
-      </Link>
-      <PreviewBadge pv={pv} base={base}/>
-      <span className="shrink-0 font-mono text-xs text-faint uppercase">
-        {pv.format}
-      </span>
-      {file && (<span className="shrink-0 font-mono text-xs">
-          <span className="text-success">+{file.additions}</span>{" "}
-          <span className="text-destructive">−{file.deletions}</span>
-          <span className="text-faint"> {file.status}</span>
-        </span>)}
-    </li>);
+    return (<TableRow>
+      {showZip && (<TableCell className="pl-0 whitespace-nowrap font-mono text-xs text-accent tabular-nums">
+          {isZip ? Number(pv.slug.slice(4)) : null}
+        </TableCell>)}
+      <TableCell className={showZip ? undefined : "pl-0"}>
+        <Link href={`/prs/${pr.number}/${pv.slug}/`} className="font-medium leading-snug text-foreground transition-colors hover:text-accent">
+          {localPreviewTitle(pr, pv, locale)}
+        </Link>
+      </TableCell>
+      <TableCell className="pr-0 text-right whitespace-nowrap">
+        <PreviewBadge pv={pv} base={base}/>
+      </TableCell>
+    </TableRow>);
 }
 export default async function PrOverviewPage({ params, }: {
     params: Promise<{
@@ -95,71 +92,55 @@ export default async function PrOverviewPage({ params, }: {
     const previews = pr ? prPreviews(pr) : [];
     if (!pr || previews.length === 0)
         notFound();
-    const meta = getMeta();
     const diffableFiles = pr.files.filter((f) => f.patch);
+    const locale = await getLocale();
     const t = await getTranslations("Pr");
     const tc = await getTranslations("Common");
-    // Split refs into documents that already have a page (link them) and
-    // documents this PR introduces (no page yet, so plain text).
-    const refs = [
-        ...pr.zipRefs.map((z) => {
-            // Link to whichever page exists: the numbered ZIP, or the
-            // numberless draft living in a zip-NNNN file.
-            const base = docBase(`zip-${String(z).padStart(4, "0")}`);
-            return { key: `z${z}`, label: `ZIP ${z}`, href: base?.href ?? null };
-        }),
-        ...pr.draftRefs.map((d) => ({
-            key: `d${d}`,
-            label: d,
-            href: getZipBySlug(d) ? `/drafts/${d}/` : null,
-        })),
-    ];
-    const existingRefs = refs.filter((r): r is typeof r & { href: string } => r.href !== null);
-    const newRefs = refs.filter((r) => r.href === null);
-    const sep = <span className="mr-2">·</span>;
+    const th = await getTranslations("Table");
+    const iso = dateSlice(pr.updatedAt);
+    const updatedLabel = shortDate(pr.updatedAt, locale);
+    const zipTargets = pr.zipRefs.map((z) => {
+        const padded = `zip-${String(z).padStart(4, "0")}`;
+        const base = docBase(padded);
+        const preview = base ? undefined : previews.find((pv) => pv.slug === padded);
+        return { key: `z${z}`, label: `ZIP ${z}`, href: base?.href ?? (preview ? `/prs/${pr.number}/${preview.slug}/` : null) };
+    });
+    const showZip = previews.some((pv) => /^zip-/.test(pv.slug));
+    const andWord = t("and");
     return (<div className="relative mx-auto max-w-[88rem] pt-6">
       <div className="mx-auto max-w-[84ch] [--prose-measure:84ch]" data-pagefind-body>
         <header className="mb-8 border-b border-border-subtle pb-4">
-          <p className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-muted-foreground">
-            <Badge variant="accent">PR #{pr.number}</Badge>
-            {existingRefs.length > 0 && (<>
-                <span>{t("changesTo")}</span>
-                {existingRefs.map((r, i) => (<span key={r.key}>
-                    {i > 0 && sep}
-                    <Link href={r.href} className="underline underline-offset-2">
-                      {r.label}
-                    </Link>
-                  </span>))}
-              </>)}
-            {newRefs.length > 0 && (<>
-                <span>{t("proposesNew")}</span>
-                {newRefs.map((r, i) => (<span key={r.key}>
-                    {i > 0 && sep}
-                    <span className="text-faint">{r.label}</span>
-                  </span>))}
-              </>)}
-          </p>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <Link href="/prs/" className="text-sm text-muted-foreground transition-colors hover:text-accent">
+              {t("all")}
+            </Link>
+            {iso && updatedLabel && (<time dateTime={iso} title={iso} className="text-xs text-faint/75 tabular-nums">
+                {t("updated", { date: updatedLabel })}
+              </time>)}
+          </div>
           <h1 className="font-display mb-3 text-[clamp(1.75rem,3vw,2.35rem)] leading-[1.2] font-semibold tracking-[-0.02em] [text-wrap:pretty]">
             {pr.title}
           </h1>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.8125rem] text-muted-foreground">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 text-[0.875rem] text-muted-foreground">
             <span>
-              {t("byline", { author: pr.author ?? tc("unknown"), created: dateSlice(pr.createdAt) ?? "—", updated: dateSlice(pr.updatedAt) ?? "—" })}
-            </span>
-            <span className="text-faint">
-              {t("files", { count: pr.changedFiles })} ·{" "}
-              <span className="text-success">+{pr.additions}</span>{" "}
-              <span className="text-destructive">−{pr.deletions}</span>
-              {pr.headSha && (<>
+              {t.rich("proposedBy", {
+            name: pr.author ?? tc("unknown"),
+            author: () => <GithubAuthor author={pr.author} fallback={tc("unknown")} className="font-medium text-foreground"/>,
+        })}
+              {zipTargets.length > 0 && (<>
                   {" "}
-                  · {t("head")} <code className="font-mono text-xs">{pr.headSha.slice(0, 10)}</code>
-                </>)}{" "}
-              · {t("upstream")}{" "}
-              <a className="underline underline-offset-2" href={meta.commitUrl}>
-                {meta.commitShort}
-              </a>
+                  {t("forTargets")}{" "}
+                  {zipTargets.map((r, i) => (<Fragment key={r.key}>
+                      {i > 0 && (i === zipTargets.length - 1 ? ` ${andWord} ` : ", ")}
+                      {r.href ? (<Link href={r.href} className="font-mono text-[0.8125rem] text-accent hover:underline underline-offset-2">
+                          {r.label}
+                        </Link>) : (<span className="font-mono text-[0.8125rem] text-muted-foreground">
+                          {r.label}
+                        </span>)}
+                    </Fragment>))}
+                </>)}
             </span>
-            <a href={pr.url} className="underline underline-offset-2 hover:text-accent">
+            <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-[0.8125rem] underline underline-offset-2 transition-colors hover:text-accent">
               {tc("viewOnGithub")}
             </a>
           </div>
@@ -169,9 +150,18 @@ export default async function PrOverviewPage({ params, }: {
           <h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             {t("changedDocs")}
           </h2>
-          <ul className="border-t border-border-subtle text-sm">
-            {previews.map((pv) => (<PreviewRow key={pv.slug} pr={pr} pv={pv}/>))}
-          </ul>
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                {showZip && <TableHead scope="col" className="w-20 pl-0">{th("zip")}</TableHead>}
+                <TableHead scope="col" className={showZip ? undefined : "pl-0"}>{th("title")}</TableHead>
+                <TableHead scope="col" className="pr-0 text-right whitespace-nowrap">{th("status")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {previews.map((pv) => (<PreviewRow key={pv.slug} pr={pr} pv={pv} showZip={showZip}/>))}
+            </TableBody>
+          </Table>
         </section>
 
         {(diffableFiles.length > 0 || pr.files.length > 0) && (<section className="mt-12 border-t border-border-subtle pt-6" data-pagefind-ignore>
@@ -179,20 +169,16 @@ export default async function PrOverviewPage({ params, }: {
               {t("changes")}
             </h2>
             {pr.filesTruncated && (<p className="mb-3 text-[0.8125rem] text-warn">
-                {t.rich("diffTruncated", { count: pr.changedFiles, link: (chunks) => <a href={`${pr.url}/files`} className="underline underline-offset-2">{chunks}</a> })}
+                {t.rich("diffTruncated", { count: pr.changedFiles, link: (chunks) => <a href={`${pr.url}/files`} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{chunks}</a> })}
               </p>)}
             {pr.files.map((f) => (<details key={f.filename} className="mb-3">
-                <summary className="cursor-pointer text-[0.8125rem] text-accent">
-                  <span className="font-mono text-xs text-muted-foreground">{f.filename}</span>{" "}
-                  <span className="font-mono text-xs">
-                    <span className="text-success">+{f.additions}</span>{" "}
-                    <span className="text-destructive">−{f.deletions}</span>
-                  </span>
+                <summary className="cursor-pointer font-mono text-xs text-muted-foreground hover:text-accent">
+                  {f.filename}
                 </summary>
                 {f.patch ? (<div className="mt-2 overflow-x-auto rounded-md border border-border-subtle bg-code py-2 font-mono text-xs">
                     <div dangerouslySetInnerHTML={{ __html: diffToHtml(f.patch) }}/>
                   </div>) : (<p className="mt-2 text-[0.8125rem] text-muted-foreground">
-                    {t.rich("diffMissing", { link: (chunks) => <a href={`${pr.url}/files`} className="underline underline-offset-2">{chunks}</a> })}
+                    {t.rich("diffMissing", { link: (chunks) => <a href={`${pr.url}/files`} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{chunks}</a> })}
                   </p>)}
               </details>))}
           </section>)}

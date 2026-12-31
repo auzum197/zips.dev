@@ -21,8 +21,7 @@ export const WithLinkInIntro: Story = {
     args: {
         title: "ZIPs",
         intro: (<>
-        78 numbered · 12 drafts ·{" "}
-        <a href="#top">zcash/zips@01234567</a>
+        Synced from <a href="#top">zcash/zips@01234567</a>
       </>),
     },
 };

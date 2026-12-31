@@ -16,7 +16,7 @@ export const Default: Story = {
             makeProposal({
                 pr: makePr({
                     number: 813,
-                    title: "draft-payment-incentives: new draft",
+                    title: "Draft: payment incentives",
                     zipRefs: [],
                     draftRefs: ["draft-payment-incentives"],
                     preview: null,

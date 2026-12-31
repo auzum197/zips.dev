@@ -1,15 +1,18 @@
 import { ogMetadata } from "@/lib/og";
 import type { Metadata } from "next";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import Link from "@/i18n/link";
+import { useLabels } from "@/i18n/labels";
+import GithubAuthor from "@/components/github-author";
 import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import DraftsTable from "@/components/drafts-table";
 import PageHeader from "@/components/page-header";
 import StatusBadge from "@/components/status-badge";
-import { dateSlice } from "@/lib/date";
-import { getDrafts, getExternalPrs, getExternalSource, getExternalSources, prPreviews, } from "@/lib/data";
-import type { PrMeta, PrPreview } from "@/lib/types";
+import { dateSlice, shortDate } from "@/lib/date";
+import { getDrafts, getExternalPrs, getExternalSource, prPreviews, previewCategory } from "@/lib/data";
+import { statusGroup, type PrMeta, type PrPreview } from "@/lib/types";
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations("Drafts");
     return ogMetadata({ title: t("title"), path: "/drafts/", card: "drafts" });
@@ -17,12 +20,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function DraftsPage() {
     const t = useTranslations("Drafts");
     const tc = useTranslations("Common");
+    const th = useTranslations("Table");
     const tp = useTranslations("Preview");
+    const locale = useLocale();
+    const label = useLabels();
     const drafts = [...getDrafts()].sort((a, b) => a.slug.localeCompare(b.slug));
     const sourceLabel = (id: string | null) => (id ? getExternalSource(id)?.label : undefined);
-    // Watched third-party draft documents, pinned per-PR in data/sources.yaml.
-    // Shown separately and badged — never mixed into the canonical draft set,
-    // and canonical drafts always win a slug.
     const externalDrafts = getExternalPrs()
         .flatMap((pr) => prPreviews(pr).map((pv) => ({ pr, pv })))
         .filter(({ pv }) => pv.slug.startsWith("draft-"))
@@ -41,35 +44,65 @@ export default function DraftsPage() {
       </div>
 
       {externalDrafts.length > 0 && (<section className="mt-10">
-          <h2 className="mb-4 text-lg font-semibold tracking-tight">
+          <h2 className="mb-3 text-lg font-semibold tracking-tight">
             {t("watchedTitle")}
           </h2>
-          <ul className="border-t border-border-subtle text-sm">
-            {externalDrafts.map(({ pr, pv }: {
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead scope="col" className="pl-0">{th("title")}</TableHead>
+                <TableHead scope="col" className="w-56 max-sm:hidden">{th("author")}</TableHead>
+                <TableHead scope="col" className="w-48 max-sm:hidden">{th("category")}</TableHead>
+                <TableHead scope="col" className="w-28 pr-0 text-right max-sm:hidden">{th("date")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {externalDrafts.map(({ pr, pv }: {
             pr: PrMeta;
             pv: PrPreview;
-        }) => (<li key={`${pr.repo}-${pr.number}-${pv.slug}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-border-subtle py-2.5">
-                <Link href={`/external/${pr.source}/${pr.number}/${pv.slug}/`} className="min-w-0 flex-1 basis-64 font-medium text-foreground transition-colors hover:text-accent">
-                  {pv.title}
-                </Link>
-                <span className="flex shrink-0 items-baseline gap-x-1.5">
-                  <StatusBadge status={pv.status}/>
-                  <Badge variant="secondary" title={tc("watchedFrom", { repo: pr.repo })}>
-                    {sourceLabel(pr.source)}
-                  </Badge>
-                </span>
-                <span className="shrink-0 whitespace-nowrap font-mono text-[0.8125rem] text-muted-foreground">
-                  {pv.slug.replace(/^draft-/, "")}
-                </span>
-                <span className="shrink-0 whitespace-nowrap text-xs text-faint max-sm:hidden">
-                  {pr.author ?? tc("unknown")} · {dateSlice(pr.updatedAt) ?? "—"}
-                </span>
-              </li>))}
-          </ul>
+        }) => {
+            const group = statusGroup(pv.status);
+            const iso = dateSlice(pr.updatedAt);
+            const dateLabel = shortDate(pr.updatedAt, locale);
+            const rawCategory = previewCategory(pr, pv);
+            const category = rawCategory ? label.category(rawCategory) : null;
+            return (<TableRow key={`${pr.repo}-${pr.number}-${pv.slug}`}>
+                    <TableCell className="pl-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <Link href={`/external/${pr.source}/${pr.number}/${pv.slug}/`} className="font-medium leading-snug text-foreground transition-colors hover:text-accent">
+                          {pv.title}
+                        </Link>
+                        {group !== "draft" && <StatusBadge status={pv.status} group={group}/>}
+                        <Badge variant="secondary" title={tc("watchedFrom", { repo: pr.repo })}>
+                          {sourceLabel(pr.source)}
+                        </Badge>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
+                        <GithubAuthor author={pr.author} fallback={tc("unknown")} className="text-xs text-muted-foreground"/>
+                        {iso && dateLabel && (<time dateTime={iso} title={iso} className="text-xs text-faint/75 tabular-nums whitespace-nowrap">
+                            {dateLabel}
+                          </time>)}
+                      </div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-[0.8125rem] text-muted-foreground max-sm:hidden">
+                      <GithubAuthor author={pr.author} fallback={tc("unknown")}/>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-[0.8125rem] text-muted-foreground max-sm:hidden">
+                      {category}
+                    </TableCell>
+                    <TableCell className="pr-0 text-right whitespace-nowrap max-sm:hidden">
+                      {iso && dateLabel ? (<time dateTime={iso} title={iso} className="text-xs text-faint/75 tabular-nums">
+                          {dateLabel}
+                        </time>) : null}
+                    </TableCell>
+                  </TableRow>);
+        })}
+            </TableBody>
+          </Table>
         </section>)}
 
       <section className="mt-10">
-        <h2 className="mb-4 text-lg font-semibold tracking-tight">{t("canonicalTitle")}</h2>
+        <h2 className="mb-3 text-lg font-semibold tracking-tight">{t("canonicalTitle")}</h2>
         <DraftsTable drafts={drafts}/>
       </section>
     </>);
