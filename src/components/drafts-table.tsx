@@ -20,7 +20,7 @@ function DraftOwners({ owners, fallback, className, }: {
     const names = owners.map(ownerName).filter(Boolean);
     if (names.length === 0)
         return <span className={className}>{fallback}</span>;
-    return (<span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    return (<span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
       {names.map((name, i) => (<Fragment key={name}>
           {i > 0 && <span className="text-faint">,</span>}
           <GithubAuthor author={getAuthorGithub(name)} label={name} fallback={name} className={className}/>
@@ -35,7 +35,7 @@ export default function DraftsTable({ drafts, }: {
     const locale = useLocale();
     const label = useLabels();
     return (<Table className="mb-8">
-      <TableHeader>
+      <TableHeader className="max-sm:hidden">
         <TableRow className="hover:bg-transparent">
           <TableHead scope="col" className="pl-0">{t("title")}</TableHead>
           <TableHead scope="col" className="w-56 max-sm:hidden">{t("author")}</TableHead>
@@ -50,14 +50,14 @@ export default function DraftsTable({ drafts, }: {
             const dateLabel = shortDate(d.created, locale);
             const category = label.category(d.category);
             return (<TableRow key={d.slug}>
-              <TableCell className="pl-0">
+              <TableCell className="pl-0 max-sm:py-3 max-sm:pr-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <Link href={`/drafts/${d.slug}/`} className="font-medium leading-snug text-foreground transition-colors hover:text-accent">
                     {localTitle(d, locale)}
                   </Link>
                   {group !== "draft" && <StatusBadge status={d.status} group={group}/>}
                 </div>
-                <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
+                <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
                   <DraftOwners owners={d.owners} fallback={tc("unknown")} className="text-xs text-muted-foreground"/>
                   {iso && dateLabel && (<time dateTime={iso} title={iso} className="text-xs text-faint/75 tabular-nums whitespace-nowrap">
                       {dateLabel}

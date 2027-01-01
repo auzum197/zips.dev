@@ -17,18 +17,18 @@ export default function UpgradeZipTable({ docs }: {
     return (<Table>
       <TableHeader>
         <TableRow>
-          <TableHead>{t("zip")}</TableHead>
+          <TableHead className="pl-0">{t("zip")}</TableHead>
           <TableHead>{t("title")}</TableHead>
-          <TableHead>{t("status")}</TableHead>
-          <TableHead>{t("category")}</TableHead>
+          <TableHead className="max-sm:pr-0 max-sm:text-right">{t("status")}</TableHead>
+          <TableHead className="pr-0 max-sm:hidden">{t("category")}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {ordered.map((d) => {
             const number = d.number !== null ? String(d.number) : "";
             const deployment = isDeployment(d);
-            return (<TableRow key={d.key} className={cn(deployment && "border-border bg-muted")}>
-            <TableCell className="whitespace-nowrap font-mono">
+            return (<TableRow key={d.key} className={cn("max-sm:[&>td]:py-3", deployment && "border-border bg-muted")}>
+            <TableCell className="pl-0 whitespace-nowrap font-mono">
               {d.href ? (<Link href={d.href} className="hover:text-accent">{number}</Link>) : number}
             </TableCell>
             <TableCell className={cn(deployment && "font-medium")}>
@@ -36,11 +36,12 @@ export default function UpgradeZipTable({ docs }: {
               {d.pr && (<Link href={d.pr.href} className="ml-2 whitespace-nowrap font-mono text-xs font-normal text-muted-foreground hover:text-accent">
                   #{d.pr.number}
                 </Link>)}
+              {d.category && (<div className="mt-1 text-xs font-normal text-muted-foreground sm:hidden">{label.category(d.category)}</div>)}
             </TableCell>
-            <TableCell>
+            <TableCell className="max-sm:pr-0 max-sm:text-right max-sm:[&>span]:justify-end">
               {d.status && <StatusBadge status={d.status}/>}
             </TableCell>
-            <TableCell className="text-muted-foreground">
+            <TableCell className="pr-0 text-muted-foreground max-sm:hidden">
               {d.category && label.category(d.category)}
             </TableCell>
           </TableRow>);
