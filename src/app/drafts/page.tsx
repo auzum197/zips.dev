@@ -48,7 +48,7 @@ export default function DraftsPage() {
             {t("watchedTitle")}
           </h2>
           <Table>
-            <TableHeader>
+            <TableHeader className="max-sm:hidden">
               <TableRow className="hover:bg-transparent">
                 <TableHead scope="col" className="pl-0">{th("title")}</TableHead>
                 <TableHead scope="col" className="w-56 max-sm:hidden">{th("author")}</TableHead>
@@ -67,7 +67,7 @@ export default function DraftsPage() {
             const rawCategory = previewCategory(pr, pv);
             const category = rawCategory ? label.category(rawCategory) : null;
             return (<TableRow key={`${pr.repo}-${pr.number}-${pv.slug}`}>
-                    <TableCell className="pl-0">
+                    <TableCell className="pl-0 max-sm:py-3 max-sm:pr-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <Link href={`/external/${pr.source}/${pr.number}/${pv.slug}/`} className="font-medium leading-snug text-foreground transition-colors hover:text-accent">
                           {pv.title}
@@ -77,7 +77,7 @@ export default function DraftsPage() {
                           {sourceLabel(pr.source)}
                         </Badge>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
+                      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
                         <GithubAuthor author={pr.author} fallback={tc("unknown")} className="text-xs text-muted-foreground"/>
                         {iso && dateLabel && (<time dateTime={iso} title={iso} className="text-xs text-faint/75 tabular-nums whitespace-nowrap">
                             {dateLabel}

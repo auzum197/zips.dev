@@ -43,14 +43,14 @@ function PrRow({ pr, existingZipNumbers, showZips, }: {
     const iso = dateSlice(pr.updatedAt);
     const label = shortDate(pr.updatedAt, locale);
     return (<TableRow id={`pr-${key}`} className="scroll-mt-[calc(var(--jump-top)+4.5rem)] [&:target]:bg-muted">
-      <TableCell className="pl-0">
+      <TableCell className="pl-0 max-sm:py-3 max-sm:pr-0">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <Link href={href ?? pr.url} className="font-medium leading-snug text-foreground transition-colors hover:text-accent">
             {pr.title}
           </Link>
           {pr.claimed && (<span className="shrink-0 font-mono text-xs text-purple">{t("claimed")}</span>)}
         </div>
-        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
+        <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 sm:hidden">
           <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <GithubAuthor author={pr.author} fallback={t("unknown")} className="text-xs text-muted-foreground"/>
             {showZips && <ZipRefs pr={pr} existingZipNumbers={existingZipNumbers} prefixed/>}
@@ -84,7 +84,7 @@ export default function PrList({ prs, existingZipNumbers = [], showZips, }: {
         : new Set(existingZipNumbers);
     const withZips = showZips ?? prs.some((pr) => pr.zipRefs.length > 0);
     return (<Table>
-      <TableHeader>
+      <TableHeader className="max-sm:hidden">
         <TableRow className="hover:bg-transparent">
           <TableHead scope="col" className="pl-0">{th("title")}</TableHead>
           {withZips && (<TableHead scope="col" className="w-36 max-sm:hidden">{th("zips")}</TableHead>)}
