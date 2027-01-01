@@ -68,25 +68,27 @@ export default function ImplementationMatrix({ impls, zips, }: {
         <table className="w-full border-collapse text-sm" id="mtx-table">
           <thead>
             <tr>
-              <th scope="col" className="sticky left-0 top-0 z-30 border-b border-border bg-background px-2.5 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-faint after:absolute after:right-0 after:top-0 after:h-full after:w-px after:bg-border-subtle">
+              <th scope="col" className="sticky left-0 top-0 z-30 border-b border-border bg-background px-2.5 py-1.5 text-left align-bottom text-xs font-semibold uppercase tracking-wide text-faint after:absolute after:right-0 after:top-0 after:h-full after:w-px after:bg-border-subtle">
                 ZIP
               </th>
-              {impls.map((impl) => (<th scope="col" key={impl.name} title={label.implNotes(impl.name, impl.notes)} className="sticky top-0 z-20 border-b border-border bg-background px-2.5 py-1.5 text-left text-xs font-semibold uppercase tracking-wide text-faint">
-                  <span className={`mr-1.5 inline-block size-2 rounded-full align-middle ${bg(impl.level)}`} aria-hidden="true"/>
-                  <a href={impl.url} rel="noopener noreferrer" className="text-xs normal-case tracking-normal text-muted-foreground hover:text-accent">
-                    {impl.label}
-                  </a>
+              {impls.map((impl) => (<th scope="col" key={impl.name} title={label.implNotes(impl.name, impl.notes)} className="sticky top-0 z-20 border-b border-border bg-background px-2.5 py-1.5 align-bottom text-xs font-semibold uppercase tracking-wide text-faint max-sm:min-w-24">
+                  <span className="inline-flex items-baseline justify-center gap-1.5">
+                    <span className={`size-2 shrink-0 rounded-full ${bg(impl.level)}`} aria-hidden="true"/>
+                    <a href={impl.url} rel="noopener noreferrer" className="text-left text-xs normal-case tracking-normal text-muted-foreground hover:text-accent">
+                      {impl.label}
+                    </a>
+                  </span>
                 </th>))}
             </tr>
           </thead>
           <tbody>
             {zips.map((zip) => (<tr key={zip.slug} data-q={`${zip.displayNumber} ${zip.title} ${localTitle(zip, locale)}`.toLowerCase()}>
-                <th scope="row" className="sticky left-0 z-10 min-w-[24rem] border-b border-border-subtle bg-background px-2.5 py-1.5 text-left font-normal after:absolute after:right-0 after:top-0 after:h-full after:w-px after:bg-border-subtle">
+                <th scope="row" className="sticky left-0 z-10 min-w-44 sm:min-w-[24rem] border-b border-border-subtle bg-background px-2.5 py-1.5 text-left font-normal after:absolute after:right-0 after:top-0 after:h-full after:w-px after:bg-border-subtle">
                   <Link href={`/zip/${zip.number}/`} className="group flex items-baseline gap-2 hover:no-underline">
                     <span className="shrink-0 font-mono text-xs text-muted-foreground">
                       {zip.displayNumber}
                     </span>
-                    <span className="max-w-[22rem] truncate text-muted-foreground group-hover:text-accent">
+                    <span className="max-w-28 truncate sm:max-w-[22rem] text-muted-foreground group-hover:text-accent">
                       {localTitle(zip, locale)}
                     </span>
                   </Link>

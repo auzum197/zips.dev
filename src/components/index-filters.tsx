@@ -145,39 +145,40 @@ export default function IndexFilters({ rows }: {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead scope="col">{th("zip")}</TableHead>
+            <TableHead scope="col" className="pl-0">{th("zip")}</TableHead>
             <TableHead scope="col">{th("title")}</TableHead>
-            <TableHead scope="col">{th("status")}</TableHead>
-            <TableHead scope="col">{th("category")}</TableHead>
-            <TableHead scope="col">{th("created")}</TableHead>
-            <TableHead scope="col">{th("upgrades")}</TableHead>
+            <TableHead scope="col" className="max-sm:pr-0 max-sm:text-right">{th("status")}</TableHead>
+            <TableHead scope="col" className="max-sm:hidden">{th("category")}</TableHead>
+            <TableHead scope="col" className="max-sm:hidden">{th("created")}</TableHead>
+            <TableHead scope="col" className="pr-0 max-sm:hidden">{th("upgrades")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody ref={body}>
-          {filtered.map((r) => (<TableRow key={r.number}>
-              <TableCell className="whitespace-nowrap font-mono text-muted-foreground">
+          {filtered.map((r) => (<TableRow key={r.number} className="max-sm:[&>td]:py-3">
+              <TableCell className="pl-0 whitespace-nowrap font-mono text-muted-foreground">
                 <Link href={`/zip/${r.number}/`}>{r.number}</Link>
               </TableCell>
               <TableCell>
                 <Link href={`/zip/${r.number}/`} className="font-medium text-foreground hover:text-accent">
                   {r.title}
                 </Link>
+                <div className="mt-1 text-xs text-muted-foreground sm:hidden">{label.category(r.category)}</div>
               </TableCell>
-              <TableCell>
+              <TableCell className="max-sm:pr-0 max-sm:text-right max-sm:[&>span]:justify-end">
                 <StatusBadge status={r.status} group={r.group as ZipStatusGroup}/>
               </TableCell>
-              <TableCell>{label.category(r.category)}</TableCell>
-              <TableCell className="whitespace-nowrap font-mono text-muted-foreground">
+              <TableCell className="max-sm:hidden">{label.category(r.category)}</TableCell>
+              <TableCell className="whitespace-nowrap font-mono text-muted-foreground max-sm:hidden">
                 {r.year ?? "—"}
               </TableCell>
-              <TableCell>
+              <TableCell className="pr-0 max-sm:hidden">
                 {r.upgrades.map((u) => (<span key={u} className="mr-1 inline-block whitespace-nowrap rounded border border-border-subtle bg-muted px-1.5 py-px font-mono text-[0.6875rem] text-muted-foreground">
                     {u}
                   </span>))}
               </TableCell>
             </TableRow>))}
           {filtered.length === 0 && (<TableRow>
-              <TableCell colSpan={6} className="py-5 text-muted-foreground">
+              <TableCell colSpan={6} className="px-0 py-5 text-muted-foreground">
                 {t("empty")}
               </TableCell>
             </TableRow>)}

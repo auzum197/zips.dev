@@ -81,10 +81,10 @@ export default async function UpgradePage({ params, }: {
                 {prs.map((pr) => {
                     const href = `${prBaseHref(pr)}/`;
                     return (<TableRow key={`${pr.source ?? ""}${pr.number}`}>
-                    <TableCell className="w-px whitespace-nowrap pr-4 font-mono tabular-nums text-muted-foreground">
+                    <TableCell className="w-px whitespace-nowrap pl-0 pr-4 font-mono tabular-nums text-muted-foreground max-sm:py-3">
                       <Link href={href} className="hover:text-accent">#{pr.number}</Link>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="pr-0 max-sm:py-3">
                       <Link href={href} className="hover:text-accent">{pr.title}</Link>
                     </TableCell>
                   </TableRow>);
